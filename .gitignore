@@ -12,8 +12,11 @@ node_modules/
 google-services.json
 *.keystore
 *.jks
+*release-key.properties
+**/key.properties
 .vercel/
 .firebase/
+.cache/
 
 # Build outputs
 dist/

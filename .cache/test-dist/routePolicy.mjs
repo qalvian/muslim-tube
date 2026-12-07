@@ -48,6 +48,7 @@ var ROUTE_POLICIES = [
   { id: "admin_posts_list", method: "GET", pattern: "/admin/posts", access: "staff_2fa", description: "Admin posts moderation queue behind 2FA" },
   { id: "admin_reels_list", method: "GET", pattern: "/admin/reels", access: "staff_2fa", description: "Admin reels moderation queue behind 2FA" },
   { id: "admin_reports_list", method: "GET", pattern: "/admin/reports", access: "staff_2fa", permission: "canResolveReports", description: "Admin reports list behind 2FA" },
+  { id: "admin_reports_target_get", method: "GET", pattern: "/admin/reports/target", access: "staff_2fa", description: "Inspect reported post or Reel details behind 2FA" },
   { id: "admin_reel_errors_list", method: "GET", pattern: "/admin/reel-errors", access: "staff_2fa", description: "Admin playback error summary behind 2FA" },
   { id: "admin_roles_list", method: "GET", pattern: "/admin/roles", access: "superadmin_2fa", description: "Superadmin staff roster behind 2FA" },
   { id: "admin_requests_list", method: "GET", pattern: "/admin/requests", access: "staff_2fa", description: "Admin requests list behind 2FA" },

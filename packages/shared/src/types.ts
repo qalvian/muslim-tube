@@ -188,6 +188,8 @@ export interface PostRecord {
   authorName: string;
   authorPhoto: string | null;
   authorRole?: Role;
+  authorEmail?: string;
+  authorVerifiedName?: string;
   caption: string;
   textContent?: string;
   textBlocks?: RichParagraph[];

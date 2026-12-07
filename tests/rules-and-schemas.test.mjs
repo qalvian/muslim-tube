@@ -7,13 +7,19 @@ import {
   buildCloudinaryDeliveryUrl,
   buildShareOgImageUrl,
   captionSchema,
+  extractExactLookupCandidates,
   extractUniqueYouTubeIds,
   extractYouTubeId,
   finalizePostSchema,
   formatRelativeTime,
   formatWaitDuration,
   isSafeHttpUrl,
+  matchesSearchFields,
+  normalizeSortOrder,
+  parseUniversalSearchQuery,
   sanitizeUntrustedText,
+  toPostSearchFields,
+  toReelSearchFields,
   totpVerifySchema,
 } from '../.cache/test-dist/shared.mjs';
 import { getServerEnv, resetServerEnvCache } from '../.cache/test-dist/env.mjs';
@@ -294,4 +300,57 @@ test('Rules, indexes, and both Android manifests maintain strict hardening confi
     assert.ok(manifest.includes('android:allowBackup="false"'), manifestPath);
     assert.ok(manifest.includes('android:usesCleartextTraffic="false"'), manifestPath);
   }
+});
+
+test('Universal search parser preserves exact lookup casing and matches UIDs, YouTube links, emails, and date bounds', () => {
+  assert.equal(normalizeSortOrder('oldest'), 'asc');
+  assert.equal(normalizeSortOrder('asc'), 'asc');
+  assert.equal(normalizeSortOrder('newest'), 'desc');
+
+  const exact = extractExactLookupCandidates(
+    'uid:AbC123456789XyZ098 id:PostDoc_99 https://youtube.com/shorts/AbCdEfGhIjK?si=1 User@Example.com',
+  );
+  assert.deepEqual(exact.uids, ['AbC123456789XyZ098']);
+  assert.deepEqual(exact.ids, ['PostDoc_99']);
+  assert.deepEqual(exact.youtubeIds, ['AbCdEfGhIjK']);
+  assert.deepEqual(exact.emails, ['user@example.com']);
+
+  const parsed = parseUniversalSearchQuery(
+    'uid:AbC123456789XyZ098 type:text "daily prayer" after:2026-01-01 before:2026-12-31',
+  );
+  const matchingPost = {
+    id: 'post_1',
+    postType: 'text',
+    authorId: 'AbC123456789XyZ098',
+    authorName: 'Bilal',
+    caption: 'Reminder about daily prayer before Fajr',
+    textContent: 'Evening dua',
+    status: 'approved',
+    createdAt: Date.parse('2026-06-15T10:00:00.000Z'),
+  };
+  assert.equal(matchesSearchFields(parsed, toPostSearchFields(matchingPost)), true);
+  assert.equal(
+    matchesSearchFields(parsed, toPostSearchFields({ ...matchingPost, postType: 'image' })),
+    false,
+  );
+  assert.equal(
+    matchesSearchFields(
+      parsed,
+      toPostSearchFields({ ...matchingPost, createdAt: Date.parse('2025-12-01T00:00:00.000Z') }),
+    ),
+    false,
+  );
+
+  const reelQuery = parseUniversalSearchQuery('https://youtu.be/AbCdEfGhIjK status:pinned');
+  const matchingReel = {
+    id: 'reel_1',
+    youtubeId: 'AbCdEfGhIjK',
+    title: 'Short reminder',
+    channelTitle: 'MuslimTube',
+    active: true,
+    status: 'approved',
+    createdAt: Date.now(),
+  };
+  assert.equal(matchesSearchFields(reelQuery, toReelSearchFields(matchingReel, { isPinned: true })), true);
+  assert.equal(matchesSearchFields(reelQuery, toReelSearchFields(matchingReel, { isPinned: false })), false);
 });

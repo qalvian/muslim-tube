@@ -7,3 +7,8 @@ export { Chip, type ChipTone } from './Chip';
 export { Input } from './Input';
 export { Toggle } from './Toggle';
 export { VerifiedBadge, AuthorBadgeName } from './VerifiedBadge';
+export {
+  UniversalSearchBar,
+  CopyCodeChip,
+  type QuickFilterOption,
+} from './UniversalSearchBar';

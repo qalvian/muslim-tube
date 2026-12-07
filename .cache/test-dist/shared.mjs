@@ -62,8 +62,15 @@ function extractYouTubeId(input) {
   }
   return null;
 }
+function splitYouTubeLinkTokens(raw) {
+  const normalized = raw.replace(/(?!^)(https?:\/\/)/gi, " $1").replace(
+    /(\/(?:shorts|embed|live)\/[A-Za-z0-9_-]{11}|youtu\.be\/[A-Za-z0-9_-]{11})(?=(?:www\.|m\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com))/gi,
+    "$1 "
+  );
+  return normalized.split(/[\r\n,;\s|]+/).map((s) => s.trim().replace(/^[<("'`]+|[>)"'`,.;!?]+$/g, "")).filter(Boolean);
+}
 function extractUniqueYouTubeIds(multilineInput) {
-  const lines = multilineInput.split(/[\r\n,\s]+/).map((l) => l.trim()).filter(Boolean);
+  const lines = splitYouTubeLinkTokens(multilineInput);
   const seen = /* @__PURE__ */ new Set();
   const ids = [];
   const invalidLines = [];
@@ -106,7 +113,7 @@ function extractYouTubeShortsId(input) {
   return { id: null, isNonShortsYouTubeUrl: false };
 }
 function extractUniqueYouTubeShortsIds(multilineInput) {
-  const lines = multilineInput.split(/[\r\n,\s]+/).map((l) => l.trim()).filter(Boolean);
+  const lines = splitYouTubeLinkTokens(multilineInput);
   const seen = /* @__PURE__ */ new Set();
   const ids = [];
   const invalidLines = [];
@@ -1213,6 +1220,314 @@ var PROMO_SLIDE_DESIGNS = [
 function findPreset(list, key) {
   return list.find((item) => item.key === key) ?? list[0];
 }
+
+// packages/shared/src/search.ts
+function normalizeSortOrder(value, fallback = "desc") {
+  const clean = (value ?? "").trim().toLowerCase();
+  if (clean === "asc" || clean === "oldest") return "asc";
+  if (clean === "desc" || clean === "newest") return "desc";
+  return fallback;
+}
+function tokenizeSearchInput(input) {
+  const tokens = [];
+  const regex = /"([^"]+)"|(\S+)/g;
+  let match;
+  while ((match = regex.exec(input)) !== null) {
+    const token = (match[1] ?? match[2] ?? "").trim();
+    if (token) tokens.push(token);
+  }
+  return tokens;
+}
+function parseDateBound(raw, endOfDay) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return void 0;
+  const suffix = endOfDay ? "T23:59:59.999Z" : "T00:00:00.000Z";
+  const ts = Date.parse(`${raw}${suffix}`);
+  return Number.isFinite(ts) ? ts : void 0;
+}
+function parseUniversalSearchQuery(rawInput) {
+  const raw = rawInput.trim();
+  const parsed = {
+    raw,
+    terms: [],
+    uids: [],
+    ids: [],
+    youtubeIds: [],
+    emails: [],
+    names: [],
+    statuses: [],
+    types: [],
+    isEmpty: true
+  };
+  if (!raw) return parsed;
+  for (const token of tokenizeSearchInput(raw)) {
+    const colonIdx = token.indexOf(":");
+    if (colonIdx > 0 && colonIdx < token.length - 1 && !/^https?$/i.test(token.slice(0, colonIdx))) {
+      const prefix = token.slice(0, colonIdx).toLowerCase();
+      const val = token.slice(colonIdx + 1).trim();
+      const valLower = val.toLowerCase();
+      if (prefix === "uid" || prefix === "user" || prefix === "author") {
+        parsed.uids.push(valLower);
+        continue;
+      }
+      if (prefix === "id" || prefix === "doc" || prefix === "target") {
+        parsed.ids.push(valLower);
+        continue;
+      }
+      if (prefix === "yt" || prefix === "youtube" || prefix === "vid") {
+        const extracted = extractYouTubeId(val) ?? val;
+        parsed.youtubeIds.push(extracted.toLowerCase());
+        continue;
+      }
+      if (prefix === "email" || prefix === "mail") {
+        parsed.emails.push(valLower);
+        continue;
+      }
+      if (prefix === "name" || prefix === "title") {
+        parsed.names.push(valLower);
+        continue;
+      }
+      if (prefix === "status" || prefix === "state") {
+        parsed.statuses.push(valLower);
+        continue;
+      }
+      if (prefix === "type" || prefix === "kind") {
+        parsed.types.push(valLower);
+        continue;
+      }
+      if (prefix === "after" || prefix === "from" || prefix === "since") {
+        const ms = parseDateBound(val, false);
+        if (ms !== void 0) {
+          parsed.afterMs = ms;
+          continue;
+        }
+      }
+      if (prefix === "before" || prefix === "to" || prefix === "until") {
+        const ms = parseDateBound(val, true);
+        if (ms !== void 0) {
+          parsed.beforeMs = ms;
+          continue;
+        }
+      }
+    }
+    const ytFromUrl = /youtu\.?be/i.test(token) ? extractYouTubeId(token) : null;
+    if (ytFromUrl) {
+      parsed.youtubeIds.push(ytFromUrl.toLowerCase());
+    } else {
+      parsed.terms.push(token.toLowerCase());
+    }
+  }
+  parsed.isEmpty = parsed.terms.length === 0 && parsed.uids.length === 0 && parsed.ids.length === 0 && parsed.youtubeIds.length === 0 && parsed.emails.length === 0 && parsed.names.length === 0 && parsed.statuses.length === 0 && parsed.types.length === 0 && parsed.afterMs === void 0 && parsed.beforeMs === void 0;
+  return parsed;
+}
+function extractExactLookupCandidates(rawInput) {
+  const ids = /* @__PURE__ */ new Set();
+  const uids = /* @__PURE__ */ new Set();
+  const youtubeIds = /* @__PURE__ */ new Set();
+  const emails = /* @__PURE__ */ new Set();
+  for (const token of tokenizeSearchInput(rawInput.trim())) {
+    const colonIdx = token.indexOf(":");
+    if (colonIdx > 0 && colonIdx < token.length - 1 && !/^https?$/i.test(token.slice(0, colonIdx))) {
+      const prefix = token.slice(0, colonIdx).toLowerCase();
+      const val = token.slice(colonIdx + 1).trim();
+      if ((prefix === "uid" || prefix === "user" || prefix === "author") && /^[A-Za-z0-9_-]{4,128}$/.test(val)) {
+        uids.add(val);
+        continue;
+      }
+      if ((prefix === "id" || prefix === "doc" || prefix === "target") && /^[A-Za-z0-9_-]{4,128}$/.test(val)) {
+        ids.add(val);
+        continue;
+      }
+      if (prefix === "yt" || prefix === "youtube" || prefix === "vid") {
+        const yt = extractYouTubeId(val);
+        if (yt) youtubeIds.add(yt);
+        continue;
+      }
+      if ((prefix === "email" || prefix === "mail") && val.includes("@")) {
+        emails.add(val.toLowerCase());
+        continue;
+      }
+      continue;
+    }
+    if (token.includes("@") && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(token)) {
+      emails.add(token.toLowerCase());
+      continue;
+    }
+    const ytFromUrl = extractYouTubeId(token);
+    if (ytFromUrl) {
+      youtubeIds.add(ytFromUrl);
+      if (!/^[A-Za-z0-9_-]{11}$/.test(token)) continue;
+    }
+    if (/^[A-Za-z0-9_-]{6,128}$/.test(token)) {
+      ids.add(token);
+      if (token.length >= 16) {
+        uids.add(token);
+      }
+    }
+  }
+  return {
+    ids: Array.from(ids).slice(0, 4),
+    uids: Array.from(uids).slice(0, 4),
+    youtubeIds: Array.from(youtubeIds).slice(0, 4),
+    emails: Array.from(emails).slice(0, 4)
+  };
+}
+function joinLower(values) {
+  if (!values || values.length === 0) return "";
+  return values.filter((v) => v !== void 0 && v !== null && v !== "").map((v) => String(v).toLowerCase()).join("\n");
+}
+function matchesSearchFields(parsed, fields) {
+  if (parsed.isEmpty) return true;
+  if (parsed.afterMs !== void 0) {
+    if (!fields.createdAt || fields.createdAt < parsed.afterMs) return false;
+  }
+  if (parsed.beforeMs !== void 0) {
+    if (!fields.createdAt || fields.createdAt > parsed.beforeMs) return false;
+  }
+  const uidPool = joinLower([fields.id, ...fields.uids ?? []]);
+  for (const uid of parsed.uids) {
+    if (!uidPool.includes(uid)) return false;
+  }
+  const idPool = joinLower([fields.id, ...fields.uids ?? [], ...fields.extraText ?? []]);
+  for (const id of parsed.ids) {
+    if (!idPool.includes(id)) return false;
+  }
+  const ytPool = (fields.youtubeId ?? "").toLowerCase();
+  for (const yt of parsed.youtubeIds) {
+    if (!ytPool.includes(yt)) return false;
+  }
+  const emailPool = joinLower(fields.emails);
+  for (const email of parsed.emails) {
+    if (!emailPool.includes(email)) return false;
+  }
+  const namePool = joinLower(fields.names);
+  for (const name of parsed.names) {
+    if (!namePool.includes(name)) return false;
+  }
+  const statusPool = joinLower(fields.statuses);
+  for (const st of parsed.statuses) {
+    if (!statusPool.includes(st)) return false;
+  }
+  const typePool = joinLower(fields.types);
+  for (const tp of parsed.types) {
+    if (!typePool.includes(tp)) return false;
+  }
+  if (parsed.terms.length > 0) {
+    let isoDate = "";
+    if (fields.createdAt && Number.isFinite(fields.createdAt)) {
+      try {
+        isoDate = new Date(fields.createdAt).toISOString();
+      } catch {
+        isoDate = "";
+      }
+    }
+    const allPool = [
+      uidPool,
+      ytPool,
+      emailPool,
+      namePool,
+      statusPool,
+      typePool,
+      isoDate.toLowerCase(),
+      joinLower(fields.extraText)
+    ].join("\n");
+    for (const term of parsed.terms) {
+      if (!allPool.includes(term)) return false;
+    }
+  }
+  return true;
+}
+function toPostSearchFields(post, options) {
+  const postType = post.postType ?? "image";
+  return {
+    id: post.id,
+    uids: [post.authorId, post.approvedBy],
+    emails: [post.authorEmail],
+    names: [post.authorName, post.authorVerifiedName],
+    statuses: [post.status, options?.isPinned ? "pinned" : void 0],
+    types: [postType, postType === "image" ? "photo" : void 0, post.authorRole],
+    createdAt: post.createdAt,
+    extraText: [post.caption, post.textContent, post.rejectReason, post.publicId, post.authorRole]
+  };
+}
+function toReelSearchFields(reel, options) {
+  const resolvedStatus = reel.status ?? (reel.active === false ? "rejected" : "approved");
+  return {
+    id: reel.id,
+    uids: [reel.submittedBy, reel.createdBy, reel.approvedBy],
+    youtubeId: reel.youtubeId,
+    emails: [reel.submittedByEmail],
+    names: [reel.title, reel.channelTitle, reel.submittedByName, reel.submittedByVerifiedName],
+    statuses: [
+      resolvedStatus,
+      reel.active ? "visible" : "hidden",
+      options?.isPinned ? "pinned" : void 0
+    ],
+    types: ["reel", "short", reel.submittedByRole],
+    createdAt: reel.createdAt,
+    extraText: [reel.caption, reel.rejectReason, reel.submittedByRole]
+  };
+}
+function toReportSearchFields(report) {
+  return {
+    id: report.id,
+    uids: [report.reporterId, report.targetId],
+    statuses: [report.status],
+    types: [report.targetType],
+    createdAt: report.createdAt,
+    extraText: [report.targetId, report.reason]
+  };
+}
+function toUserSearchFields(user) {
+  return {
+    id: user.uid,
+    uids: [user.uid],
+    emails: [user.email],
+    names: [user.name, user.verifiedName],
+    statuses: [user.suspended ? "suspended" : "active"],
+    types: ["user", user.suspended ? "suspended" : "active"],
+    createdAt: user.createdAt,
+    extraText: [user.country, user.countryCode, user.age]
+  };
+}
+function toAuditSearchFields(entry) {
+  return {
+    id: entry.id,
+    uids: [entry.actorId, entry.targetId],
+    emails: [entry.actorEmail],
+    statuses: [entry.action],
+    types: [entry.targetType, entry.action],
+    createdAt: entry.createdAt,
+    extraText: [
+      entry.action,
+      entry.targetType,
+      entry.targetId,
+      entry.meta ? JSON.stringify(entry.meta) : void 0
+    ]
+  };
+}
+function toAdminRequestSearchFields(req) {
+  return {
+    id: req.id,
+    uids: [req.requestedBy, req.targetUid, req.decidedBy, req.revokedBy],
+    emails: [req.targetEmail],
+    names: [req.targetName, req.targetVerifiedName, req.requestedByName],
+    statuses: [req.status],
+    types: [req.source ?? "staff"],
+    createdAt: req.createdAt,
+    extraText: [req.phone, req.note]
+  };
+}
+function toAdminHistorySearchFields(entry) {
+  return {
+    id: entry.id,
+    uids: [entry.targetUid],
+    emails: [entry.targetEmail, entry.actorEmail],
+    statuses: [entry.action],
+    types: [entry.action],
+    createdAt: entry.createdAt,
+    extraText: [entry.summary]
+  };
+}
 export {
   ALLOWED_IMAGE_FORMATS,
   BROADCAST_FONT_OPTIONS,
@@ -1265,6 +1580,7 @@ export {
   createReelsSchema,
   createReportSchema,
   createTextPostSchema,
+  extractExactLookupCandidates,
   extractPlainText,
   extractUniqueYouTubeIds,
   extractUniqueYouTubeShortsIds,
@@ -1282,10 +1598,13 @@ export {
   hasUrduSpecificChars,
   isSafeHttpUrl,
   likeToggleSchema,
+  matchesSearchFields,
   moderatePostSchema,
   moderateReelSchema,
   normalizeIndianPhone,
+  normalizeSortOrder,
   parseIso8601Duration,
+  parseUniversalSearchQuery,
   pinContentSchema,
   resolveAdminPermissions,
   resolveParagraphDir,
@@ -1294,8 +1613,16 @@ export {
   richParagraphSchema,
   richTextRunSchema,
   sanitizeUntrustedText,
+  splitYouTubeLinkTokens,
   submitUserReelsSchema,
   suspendUserSchema,
+  toAdminHistorySearchFields,
+  toAdminRequestSearchFields,
+  toAuditSearchFields,
+  toPostSearchFields,
+  toReelSearchFields,
+  toReportSearchFields,
+  toUserSearchFields,
   totpCodeSchema,
   totpVerifySchema,
   updateAdminPermissionsSchema,

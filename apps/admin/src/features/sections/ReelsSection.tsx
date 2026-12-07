@@ -3,13 +3,29 @@ import {
   REJECT_REASONS,
   extractUniqueYouTubeIds,
   formatRelativeTime,
+  matchesSearchFields,
+  parseUniversalSearchQuery,
+  toReelSearchFields,
+  type AdminSortOrder,
   type AppPublicConfig,
   type PostStatus,
   type ReelCheckItem,
   type ReelRecord,
+  type SearchMeta,
 } from '@muslimtube/shared';
-import { AuthorBadgeName, Button, Chip, Icon, Input, Skeleton, Toggle } from '@/design/components';
+import {
+  AuthorBadgeName,
+  Button,
+  Chip,
+  CopyCodeChip,
+  Icon,
+  Skeleton,
+  Toggle,
+  UniversalSearchBar,
+  type QuickFilterOption,
+} from '@/design/components';
 import { useAdminAuth } from '@/features/auth/adminAuthContext';
+import { useAdminDeepSearch } from '@/features/shared/useAdminDeepSearch';
 import { getCachedSection, invalidateAdminCache, setCachedSection } from '@/lib/adminCache';
 import { adminApi } from '@/lib/api';
 import { mockReels } from '@/lib/devPreview';
@@ -23,6 +39,13 @@ interface CheckedCandidate extends ReelCheckItem {
 }
 
 const PAGE_SIZE = 8;
+
+const REEL_QUICK_FILTERS: QuickFilterOption[] = [
+  { label: 'Visible', token: 'status:visible' },
+  { label: 'Hidden', token: 'status:hidden' },
+  { label: 'Pinned', token: 'status:pinned' },
+  { label: 'Superadmin', token: 'type:superadmin' },
+];
 
 function getReelStatus(reel: ReelRecord): PostStatus {
   if (reel.status === 'pending' || reel.status === 'approved' || reel.status === 'rejected') {
@@ -51,13 +74,45 @@ export default function ReelsSection() {
   const [reels, setReels] = useState<ReelRecord[]>(() => (devPreview ? mockReels : []));
   const [loadingList, setLoadingList] = useState(!devPreview);
   const [hasMore, setHasMore] = useState(false);
-  const [search, setSearch] = useState('');
   const [queueTab, setQueueTab] = useState<PostStatus>('pending');
+  const [sortOrder, setSortOrder] = useState<AdminSortOrder>('desc');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
   const [moderatingId, setModeratingId] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const lastCreatedAtRef = useRef<number | null>(null);
+
+  const fetchDeepReels = useCallback(
+    async ({
+      q,
+      deepBefore,
+      sortOrder: dir,
+    }: {
+      q: string;
+      deepBefore?: number;
+      sortOrder: AdminSortOrder;
+    }) => {
+      const beforeParam = deepBefore !== undefined ? `&deepBefore=${encodeURIComponent(String(deepBefore))}` : '';
+      const res = await adminApi<{ reels: ReelRecord[]; searchMeta?: SearchMeta }>(
+        `/api/admin/reels?status=${encodeURIComponent(queueTab)}&sort=${dir}&q=${encodeURIComponent(q)}${beforeParam}`,
+      );
+      return { items: res.reels ?? [], searchMeta: res.searchMeta };
+    },
+    [queueTab],
+  );
+
+  const deepSearch = useAdminDeepSearch<ReelRecord>({
+    fetchPage: fetchDeepReels,
+    getKey: (r) => r.id,
+    sortOrder,
+    devPreview,
+    onError: (err) => {
+      void alert({
+        title: 'Search failed',
+        message: err instanceof Error ? err.message : 'Could not search Shorts.',
+      });
+    },
+  });
 
   const loadReels = useCallback(
     async (reset = true) => {
@@ -68,12 +123,14 @@ export default function ReelsSection() {
         return;
       }
 
-      const cacheKey = `reels:${queueTab}`;
+      const cacheKey = `reels:${queueTab}:${sortOrder}`;
       if (reset) {
         const cached = getCachedSection<{ reels: ReelRecord[]; hasMore: boolean }>(cacheKey);
         if (cached) {
           setReels(cached.reels);
           setHasMore(cached.hasMore);
+          lastCreatedAtRef.current =
+            cached.reels.length > 0 ? cached.reels[cached.reels.length - 1].createdAt ?? null : null;
           setLoadingList(false);
           return;
         }
@@ -86,7 +143,7 @@ export default function ReelsSection() {
       try {
         const cursor = !reset && lastCreatedAtRef.current !== null ? `&before=${lastCreatedAtRef.current}` : '';
         const res = await adminApi<{ reels: ReelRecord[]; hasMore: boolean }>(
-          `/api/admin/reels?status=${encodeURIComponent(queueTab)}&limit=${PAGE_SIZE}${cursor}`,
+          `/api/admin/reels?status=${encodeURIComponent(queueTab)}&sort=${sortOrder}&limit=${PAGE_SIZE}${cursor}`,
         );
         const rows = res.reels ?? [];
         if (rows.length > 0) {
@@ -107,7 +164,7 @@ export default function ReelsSection() {
         setLoadingMore(false);
       }
     },
-    [devPreview, queueTab],
+    [devPreview, queueTab, sortOrder],
   );
 
   useEffect(() => {
@@ -262,6 +319,7 @@ export default function ReelsSection() {
 
   const handleToggleActive = async (reel: ReelRecord, nextActive: boolean) => {
     setReels((prev) => prev.map((r) => (r.id === reel.id ? { ...r, active: nextActive } : r)));
+    deepSearch.updateServerItem(reel.id, (r) => ({ ...r, active: nextActive }));
     try {
       await adminApi(`/api/reels/${encodeURIComponent(reel.id)}`, {
         method: 'PATCH',
@@ -271,6 +329,7 @@ export default function ReelsSection() {
       toast({ message: nextActive ? 'Reel activated' : 'Reel hidden', tone: 'success' });
     } catch (err) {
       setReels((prev) => prev.map((r) => (r.id === reel.id ? { ...r, active: reel.active } : r)));
+      deepSearch.updateServerItem(reel.id, (r) => ({ ...r, active: reel.active }));
       await alert({
         title: 'Update failed',
         message: err instanceof Error ? err.message : 'Could not update Reel.',
@@ -291,6 +350,7 @@ export default function ReelsSection() {
       await adminApi(`/api/reels/${encodeURIComponent(reel.id)}`, { method: 'DELETE' });
       invalidateAdminCache('reels:');
       setReels((prev) => prev.filter((r) => r.id !== reel.id));
+      deepSearch.removeServerItem(reel.id);
       setSelectedIds((prev) => {
         const next = new Set(prev);
         next.delete(reel.id);
@@ -326,6 +386,7 @@ export default function ReelsSection() {
       });
       invalidateAdminCache('reels:');
       setReels((prev) => prev.filter((r) => r.id !== reel.id));
+      deepSearch.removeServerItem(reel.id);
       setSelectedIds((prev) => {
         const next = new Set(prev);
         next.delete(reel.id);
@@ -345,21 +406,21 @@ export default function ReelsSection() {
     }
   };
 
+  const activeSourceReels = deepSearch.serverItems ?? reels;
+
   const filteredReels = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return reels.filter((r) => {
+    const parsed = parseUniversalSearchQuery(deepSearch.searchText);
+    const list = activeSourceReels.filter((r) => {
       if (getReelStatus(r) !== queueTab) return false;
-      if (!q) return true;
-      return (
-        r.title.toLowerCase().includes(q) ||
-        r.channelTitle.toLowerCase().includes(q) ||
-        r.youtubeId.toLowerCase().includes(q) ||
-        (r.submittedByName ?? '').toLowerCase().includes(q) ||
-        (r.submittedByEmail ?? '').toLowerCase().includes(q) ||
-        (r.caption ?? '').toLowerCase().includes(q)
+      return matchesSearchFields(
+        parsed,
+        toReelSearchFields(r, { isPinned: pinnedReelIds.includes(r.id) }),
       );
     });
-  }, [queueTab, reels, search]);
+    return [...list].sort((a, b) =>
+      sortOrder === 'asc' ? a.createdAt - b.createdAt : b.createdAt - a.createdAt,
+    );
+  }, [activeSourceReels, deepSearch.searchText, pinnedReelIds, queueTab, sortOrder]);
 
   const handleBulkAction = async (
     action: 'approved' | 'rejected' | 'delete' | 'activate' | 'deactivate',
@@ -409,10 +470,14 @@ export default function ReelsSection() {
       invalidateAdminCache('reels:');
       if (action === 'delete' || action === 'approved' || action === 'rejected') {
         setReels((prev) => prev.filter((r) => !idSet.has(r.id)));
+        targetIds.forEach((id) => deepSearch.removeServerItem(id));
       } else {
         const nextActive = action === 'activate';
         setReels((prev) =>
           prev.map((r) => (idSet.has(r.id) ? { ...r, active: nextActive } : r)),
+        );
+        targetIds.forEach((id) =>
+          deepSearch.updateServerItem(id, (r) => ({ ...r, active: nextActive })),
         );
       }
       setSelectedIds(new Set());
@@ -645,9 +710,10 @@ export default function ReelsSection() {
               onClick={() => {
                 setQueueTab('pending');
                 setSelectedIds(new Set());
+                deepSearch.resetDeepSearch();
               }}
             >
-              Pending{queueTab === 'pending' ? ` (${reels.length})` : ''}
+              Pending{queueTab === 'pending' ? ` (${activeSourceReels.length})` : ''}
             </button>
             <button
               type="button"
@@ -655,9 +721,10 @@ export default function ReelsSection() {
               onClick={() => {
                 setQueueTab('approved');
                 setSelectedIds(new Set());
+                deepSearch.resetDeepSearch();
               }}
             >
-              Approved{queueTab === 'approved' ? ` (${reels.length})` : ''}
+              Approved{queueTab === 'approved' ? ` (${activeSourceReels.length})` : ''}
             </button>
             <button
               type="button"
@@ -665,19 +732,37 @@ export default function ReelsSection() {
               onClick={() => {
                 setQueueTab('rejected');
                 setSelectedIds(new Set());
+                deepSearch.resetDeepSearch();
               }}
             >
-              Rejected{queueTab === 'rejected' ? ` (${reels.length})` : ''}
+              Rejected{queueTab === 'rejected' ? ` (${activeSourceReels.length})` : ''}
             </button>
           </div>
-          <div style={{ width: '280px', maxWidth: '100%' }}>
-            <Input
-              placeholder="Search title, uploader, ID…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
         </div>
+
+        <UniversalSearchBar
+          value={deepSearch.searchText}
+          onChange={deepSearch.setSearchText}
+          sortOrder={sortOrder}
+          onSortOrderChange={(nextDir) => {
+            setSortOrder(nextDir);
+            if (deepSearch.activeServerQuery) {
+              void deepSearch.triggerDeepSearch(deepSearch.activeServerQuery, nextDir);
+            }
+          }}
+          placeholder="Search UID, reel ID, YouTube link/ID, email, name, title, caption, or yt: uid: after:"
+          localCount={filteredReels.length}
+          loadedCount={activeSourceReels.length}
+          quickFilters={REEL_QUICK_FILTERS}
+          supportsDeepSearch={!devPreview}
+          searching={deepSearch.searching}
+          digging={deepSearch.digging}
+          activeServerQuery={deepSearch.activeServerQuery}
+          searchMeta={deepSearch.searchMeta}
+          onDeepSearch={() => void deepSearch.triggerDeepSearch()}
+          onDigDeeper={() => void deepSearch.triggerDigDeeper()}
+          onClearSearch={deepSearch.resetDeepSearch}
+        />
 
         {/* Bulk toolbar when items exist in queue */}
         {filteredReels.length > 0 ? (
@@ -900,9 +985,18 @@ export default function ReelsSection() {
                               {r.submittedByEmail}
                             </span>
                           ) : null}
-                          <span style={{ fontSize: '11px', color: 'var(--text-faint)' }}>
-                            UID: <code>{r.submittedBy || r.createdBy}</code>
-                          </span>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '2px' }}>
+                            <CopyCodeChip
+                              label="UID"
+                              value={r.submittedBy || r.createdBy}
+                              onCopied={(lbl) => toast({ message: `${lbl} copied`, tone: 'info' })}
+                            />
+                            <CopyCodeChip
+                              label="ID"
+                              value={r.id}
+                              onCopied={(lbl) => toast({ message: `${lbl} copied`, tone: 'info' })}
+                            />
+                          </div>
                         </div>
                       </td>
                       <td data-label="Submitted">
@@ -978,7 +1072,7 @@ export default function ReelsSection() {
           </div>
         )}
 
-        {hasMore ? (
+        {hasMore && !deepSearch.serverItems ? (
           <div style={{ display: 'flex', justifyContent: 'center', paddingTop: '6px' }}>
             <Button variant="secondary" size="sm" loading={loadingMore} onClick={() => void loadReels(false)}>
               Load next {PAGE_SIZE} Reels

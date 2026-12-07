@@ -15,6 +15,32 @@ function buildTextExcerpt(plainText, maxLen = 120) {
 }
 
 // packages/shared/src/utils.ts
+var YT_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
+function extractYouTubeId(input) {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  if (YT_ID_REGEX.test(trimmed)) return trimmed;
+  try {
+    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const url = new URL(withProto);
+    const host = url.hostname.replace(/^www\./i, "").toLowerCase();
+    if (host === "youtu.be") {
+      const seg = url.pathname.split("/").filter(Boolean)[0] ?? "";
+      return YT_ID_REGEX.test(seg) ? seg : null;
+    }
+    if (host === "youtube.com" || host === "m.youtube.com" || host === "youtube-nocookie.com") {
+      const v = url.searchParams.get("v");
+      if (v && YT_ID_REGEX.test(v)) return v;
+      const parts = url.pathname.split("/").filter(Boolean);
+      if (parts.length >= 2 && (parts[0] === "shorts" || parts[0] === "embed" || parts[0] === "live")) {
+        return YT_ID_REGEX.test(parts[1]) ? parts[1] : null;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 function formatWaitDuration(nextAvailableAtMs, nowMs = Date.now()) {
   const remainingMs = Math.max(6e4, nextAvailableAtMs - nowMs);
   const totalMinutes = Math.ceil(remainingMs / 6e4);
@@ -530,6 +556,421 @@ var createTextPostSchema = z.object({
 }).refine((val) => extractPlainText(val.textBlocks).length <= MAX_TEXT_POST_LENGTH, {
   message: `Text posts must be ${MAX_TEXT_POST_LENGTH.toLocaleString()} characters or fewer.`
 });
+
+// packages/shared/src/search.ts
+function normalizeSortOrder(value, fallback = "desc") {
+  const clean = (value ?? "").trim().toLowerCase();
+  if (clean === "asc" || clean === "oldest") return "asc";
+  if (clean === "desc" || clean === "newest") return "desc";
+  return fallback;
+}
+function tokenizeSearchInput(input) {
+  const tokens = [];
+  const regex = /"([^"]+)"|(\S+)/g;
+  let match;
+  while ((match = regex.exec(input)) !== null) {
+    const token = (match[1] ?? match[2] ?? "").trim();
+    if (token) tokens.push(token);
+  }
+  return tokens;
+}
+function parseDateBound(raw, endOfDay) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return void 0;
+  const suffix = endOfDay ? "T23:59:59.999Z" : "T00:00:00.000Z";
+  const ts = Date.parse(`${raw}${suffix}`);
+  return Number.isFinite(ts) ? ts : void 0;
+}
+function parseUniversalSearchQuery(rawInput) {
+  const raw = rawInput.trim();
+  const parsed = {
+    raw,
+    terms: [],
+    uids: [],
+    ids: [],
+    youtubeIds: [],
+    emails: [],
+    names: [],
+    statuses: [],
+    types: [],
+    isEmpty: true
+  };
+  if (!raw) return parsed;
+  for (const token of tokenizeSearchInput(raw)) {
+    const colonIdx = token.indexOf(":");
+    if (colonIdx > 0 && colonIdx < token.length - 1 && !/^https?$/i.test(token.slice(0, colonIdx))) {
+      const prefix = token.slice(0, colonIdx).toLowerCase();
+      const val = token.slice(colonIdx + 1).trim();
+      const valLower = val.toLowerCase();
+      if (prefix === "uid" || prefix === "user" || prefix === "author") {
+        parsed.uids.push(valLower);
+        continue;
+      }
+      if (prefix === "id" || prefix === "doc" || prefix === "target") {
+        parsed.ids.push(valLower);
+        continue;
+      }
+      if (prefix === "yt" || prefix === "youtube" || prefix === "vid") {
+        const extracted = extractYouTubeId(val) ?? val;
+        parsed.youtubeIds.push(extracted.toLowerCase());
+        continue;
+      }
+      if (prefix === "email" || prefix === "mail") {
+        parsed.emails.push(valLower);
+        continue;
+      }
+      if (prefix === "name" || prefix === "title") {
+        parsed.names.push(valLower);
+        continue;
+      }
+      if (prefix === "status" || prefix === "state") {
+        parsed.statuses.push(valLower);
+        continue;
+      }
+      if (prefix === "type" || prefix === "kind") {
+        parsed.types.push(valLower);
+        continue;
+      }
+      if (prefix === "after" || prefix === "from" || prefix === "since") {
+        const ms = parseDateBound(val, false);
+        if (ms !== void 0) {
+          parsed.afterMs = ms;
+          continue;
+        }
+      }
+      if (prefix === "before" || prefix === "to" || prefix === "until") {
+        const ms = parseDateBound(val, true);
+        if (ms !== void 0) {
+          parsed.beforeMs = ms;
+          continue;
+        }
+      }
+    }
+    const ytFromUrl = /youtu\.?be/i.test(token) ? extractYouTubeId(token) : null;
+    if (ytFromUrl) {
+      parsed.youtubeIds.push(ytFromUrl.toLowerCase());
+    } else {
+      parsed.terms.push(token.toLowerCase());
+    }
+  }
+  parsed.isEmpty = parsed.terms.length === 0 && parsed.uids.length === 0 && parsed.ids.length === 0 && parsed.youtubeIds.length === 0 && parsed.emails.length === 0 && parsed.names.length === 0 && parsed.statuses.length === 0 && parsed.types.length === 0 && parsed.afterMs === void 0 && parsed.beforeMs === void 0;
+  return parsed;
+}
+function extractExactLookupCandidates(rawInput) {
+  const ids = /* @__PURE__ */ new Set();
+  const uids = /* @__PURE__ */ new Set();
+  const youtubeIds = /* @__PURE__ */ new Set();
+  const emails = /* @__PURE__ */ new Set();
+  for (const token of tokenizeSearchInput(rawInput.trim())) {
+    const colonIdx = token.indexOf(":");
+    if (colonIdx > 0 && colonIdx < token.length - 1 && !/^https?$/i.test(token.slice(0, colonIdx))) {
+      const prefix = token.slice(0, colonIdx).toLowerCase();
+      const val = token.slice(colonIdx + 1).trim();
+      if ((prefix === "uid" || prefix === "user" || prefix === "author") && /^[A-Za-z0-9_-]{4,128}$/.test(val)) {
+        uids.add(val);
+        continue;
+      }
+      if ((prefix === "id" || prefix === "doc" || prefix === "target") && /^[A-Za-z0-9_-]{4,128}$/.test(val)) {
+        ids.add(val);
+        continue;
+      }
+      if (prefix === "yt" || prefix === "youtube" || prefix === "vid") {
+        const yt = extractYouTubeId(val);
+        if (yt) youtubeIds.add(yt);
+        continue;
+      }
+      if ((prefix === "email" || prefix === "mail") && val.includes("@")) {
+        emails.add(val.toLowerCase());
+        continue;
+      }
+      continue;
+    }
+    if (token.includes("@") && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(token)) {
+      emails.add(token.toLowerCase());
+      continue;
+    }
+    const ytFromUrl = extractYouTubeId(token);
+    if (ytFromUrl) {
+      youtubeIds.add(ytFromUrl);
+      if (!/^[A-Za-z0-9_-]{11}$/.test(token)) continue;
+    }
+    if (/^[A-Za-z0-9_-]{6,128}$/.test(token)) {
+      ids.add(token);
+      if (token.length >= 16) {
+        uids.add(token);
+      }
+    }
+  }
+  return {
+    ids: Array.from(ids).slice(0, 4),
+    uids: Array.from(uids).slice(0, 4),
+    youtubeIds: Array.from(youtubeIds).slice(0, 4),
+    emails: Array.from(emails).slice(0, 4)
+  };
+}
+function joinLower(values) {
+  if (!values || values.length === 0) return "";
+  return values.filter((v) => v !== void 0 && v !== null && v !== "").map((v) => String(v).toLowerCase()).join("\n");
+}
+function matchesSearchFields(parsed, fields) {
+  if (parsed.isEmpty) return true;
+  if (parsed.afterMs !== void 0) {
+    if (!fields.createdAt || fields.createdAt < parsed.afterMs) return false;
+  }
+  if (parsed.beforeMs !== void 0) {
+    if (!fields.createdAt || fields.createdAt > parsed.beforeMs) return false;
+  }
+  const uidPool = joinLower([fields.id, ...fields.uids ?? []]);
+  for (const uid of parsed.uids) {
+    if (!uidPool.includes(uid)) return false;
+  }
+  const idPool = joinLower([fields.id, ...fields.uids ?? [], ...fields.extraText ?? []]);
+  for (const id of parsed.ids) {
+    if (!idPool.includes(id)) return false;
+  }
+  const ytPool = (fields.youtubeId ?? "").toLowerCase();
+  for (const yt of parsed.youtubeIds) {
+    if (!ytPool.includes(yt)) return false;
+  }
+  const emailPool = joinLower(fields.emails);
+  for (const email of parsed.emails) {
+    if (!emailPool.includes(email)) return false;
+  }
+  const namePool = joinLower(fields.names);
+  for (const name of parsed.names) {
+    if (!namePool.includes(name)) return false;
+  }
+  const statusPool = joinLower(fields.statuses);
+  for (const st of parsed.statuses) {
+    if (!statusPool.includes(st)) return false;
+  }
+  const typePool = joinLower(fields.types);
+  for (const tp of parsed.types) {
+    if (!typePool.includes(tp)) return false;
+  }
+  if (parsed.terms.length > 0) {
+    let isoDate = "";
+    if (fields.createdAt && Number.isFinite(fields.createdAt)) {
+      try {
+        isoDate = new Date(fields.createdAt).toISOString();
+      } catch {
+        isoDate = "";
+      }
+    }
+    const allPool = [
+      uidPool,
+      ytPool,
+      emailPool,
+      namePool,
+      statusPool,
+      typePool,
+      isoDate.toLowerCase(),
+      joinLower(fields.extraText)
+    ].join("\n");
+    for (const term of parsed.terms) {
+      if (!allPool.includes(term)) return false;
+    }
+  }
+  return true;
+}
+function toPostSearchFields(post, options) {
+  const postType = post.postType ?? "image";
+  return {
+    id: post.id,
+    uids: [post.authorId, post.approvedBy],
+    emails: [post.authorEmail],
+    names: [post.authorName, post.authorVerifiedName],
+    statuses: [post.status, options?.isPinned ? "pinned" : void 0],
+    types: [postType, postType === "image" ? "photo" : void 0, post.authorRole],
+    createdAt: post.createdAt,
+    extraText: [post.caption, post.textContent, post.rejectReason, post.publicId, post.authorRole]
+  };
+}
+function toReelSearchFields(reel, options) {
+  const resolvedStatus = reel.status ?? (reel.active === false ? "rejected" : "approved");
+  return {
+    id: reel.id,
+    uids: [reel.submittedBy, reel.createdBy, reel.approvedBy],
+    youtubeId: reel.youtubeId,
+    emails: [reel.submittedByEmail],
+    names: [reel.title, reel.channelTitle, reel.submittedByName, reel.submittedByVerifiedName],
+    statuses: [
+      resolvedStatus,
+      reel.active ? "visible" : "hidden",
+      options?.isPinned ? "pinned" : void 0
+    ],
+    types: ["reel", "short", reel.submittedByRole],
+    createdAt: reel.createdAt,
+    extraText: [reel.caption, reel.rejectReason, reel.submittedByRole]
+  };
+}
+function toReportSearchFields(report) {
+  return {
+    id: report.id,
+    uids: [report.reporterId, report.targetId],
+    statuses: [report.status],
+    types: [report.targetType],
+    createdAt: report.createdAt,
+    extraText: [report.targetId, report.reason]
+  };
+}
+function toUserSearchFields(user) {
+  return {
+    id: user.uid,
+    uids: [user.uid],
+    emails: [user.email],
+    names: [user.name, user.verifiedName],
+    statuses: [user.suspended ? "suspended" : "active"],
+    types: ["user", user.suspended ? "suspended" : "active"],
+    createdAt: user.createdAt,
+    extraText: [user.country, user.countryCode, user.age]
+  };
+}
+function toAuditSearchFields(entry) {
+  return {
+    id: entry.id,
+    uids: [entry.actorId, entry.targetId],
+    emails: [entry.actorEmail],
+    statuses: [entry.action],
+    types: [entry.targetType, entry.action],
+    createdAt: entry.createdAt,
+    extraText: [
+      entry.action,
+      entry.targetType,
+      entry.targetId,
+      entry.meta ? JSON.stringify(entry.meta) : void 0
+    ]
+  };
+}
+
+// api/lib/adminSearch.ts
+var DEEP_SCAN_BATCH_SIZE = 60;
+async function fetchUserMetaMap(db, rawUids) {
+  const uids = Array.from(new Set(rawUids.map((u) => u.trim()).filter(Boolean)));
+  const userMap = /* @__PURE__ */ new Map();
+  if (uids.length === 0) return userMap;
+  for (let i = 0; i < uids.length; i += 80) {
+    const chunk = uids.slice(i, i + 80);
+    const snaps = await db.getAll(
+      ...chunk.map((uid) => db.collection("users").doc(uid)),
+      { fieldMask: ["email", "verifiedName"] }
+    );
+    for (const snap of snaps) {
+      if (!snap.exists) continue;
+      const data = snap.data();
+      userMap.set(snap.id, {
+        email: data?.email,
+        verifiedName: data?.verifiedName
+      });
+    }
+  }
+  return userMap;
+}
+async function resolveEmailsToUids(db, emails) {
+  const cleanEmails = Array.from(
+    new Set(emails.map((e) => e.trim().toLowerCase()).filter(Boolean))
+  ).slice(0, 4);
+  if (cleanEmails.length === 0) return [];
+  const snaps = await Promise.all(
+    cleanEmails.map(
+      (email) => db.collection("users").where("email", "==", email).limit(3).get()
+    )
+  );
+  const uids = /* @__PURE__ */ new Set();
+  for (const snap of snaps) {
+    for (const doc of snap.docs) {
+      uids.add(doc.id);
+    }
+  }
+  return Array.from(uids);
+}
+async function getDocsByIds(db, collectionName, ids) {
+  const clean = Array.from(new Set(ids.map((v) => v.trim()).filter(Boolean))).slice(0, 4);
+  if (clean.length === 0) return [];
+  const snaps = await Promise.all(
+    clean.map((id) => db.collection(collectionName).doc(id).get())
+  );
+  const out = [];
+  for (const snap of snaps) {
+    if (snap.exists) {
+      out.push({ id: snap.id, data: snap.data() });
+    }
+  }
+  return out;
+}
+async function runDeepAdminSearch(config) {
+  const {
+    db,
+    rawQuery,
+    sortDir,
+    deepBefore,
+    maxReturn = 25,
+    scanBatchSize = DEEP_SCAN_BATCH_SIZE,
+    buildScanQuery,
+    fetchExactCandidates,
+    isAllowedDoc,
+    rawToItem,
+    enrichMatchedItems,
+    toSearchFields
+  } = config;
+  const parsed = parseUniversalSearchQuery(rawQuery);
+  const byId = /* @__PURE__ */ new Map();
+  let exactHits = 0;
+  if (!parsed.isEmpty && deepBefore === null) {
+    const candidates = extractExactLookupCandidates(rawQuery);
+    const resolvedEmailUids = await resolveEmailsToUids(db, candidates.emails);
+    const exactRawDocs = await fetchExactCandidates({ candidates, resolvedEmailUids });
+    const filteredExact = isAllowedDoc ? exactRawDocs.filter((d) => isAllowedDoc(d)) : exactRawDocs;
+    const mappedExact = filteredExact.map(rawToItem);
+    const enrichedExact = enrichMatchedItems ? await enrichMatchedItems(mappedExact) : mappedExact;
+    for (const item of enrichedExact) {
+      if (matchesSearchFields(parsed, toSearchFields(item))) {
+        if (!byId.has(item.id)) {
+          byId.set(item.id, item);
+          exactHits += 1;
+        }
+      }
+    }
+  }
+  let scanQuery = buildScanQuery().limit(scanBatchSize);
+  if (deepBefore !== null && Number.isFinite(deepBefore)) {
+    scanQuery = scanQuery.startAfter(deepBefore);
+  }
+  const scanSnap = await scanQuery.get();
+  const stageBMatched = [];
+  for (const d of scanSnap.docs) {
+    const item = rawToItem({
+      id: d.id,
+      data: d.data()
+    });
+    if (matchesSearchFields(parsed, toSearchFields(item))) {
+      stageBMatched.push(item);
+    }
+  }
+  const enrichedStageB = enrichMatchedItems && stageBMatched.length > 0 ? await enrichMatchedItems(stageBMatched) : stageBMatched;
+  for (const item of enrichedStageB) {
+    if (!byId.has(item.id)) {
+      byId.set(item.id, item);
+    }
+  }
+  const lastDoc = scanSnap.docs[scanSnap.docs.length - 1];
+  const lastCreatedAt = lastDoc ? Number(lastDoc.data()?.createdAt) : NaN;
+  const nextDeepCursor = scanSnap.docs.length >= scanBatchSize && Number.isFinite(lastCreatedAt) ? lastCreatedAt : null;
+  const sorted = Array.from(byId.values()).sort((a, b) => {
+    const ta = Number(a.createdAt ?? 0);
+    const tb = Number(b.createdAt ?? 0);
+    return sortDir === "asc" ? ta - tb : tb - ta;
+  }).slice(0, maxReturn);
+  return {
+    items: sorted,
+    searchMeta: {
+      deep: true,
+      scannedCount: scanSnap.docs.length,
+      exactHits,
+      nextDeepCursor,
+      totalReturned: sorted.length
+    }
+  };
+}
 
 // api/lib/firebase.ts
 import { cert, getApp, getApps, initializeApp } from "firebase-admin/app";
@@ -1338,6 +1779,7 @@ var ROUTE_POLICIES = [
   { id: "admin_posts_list", method: "GET", pattern: "/admin/posts", access: "staff_2fa", description: "Admin posts moderation queue behind 2FA" },
   { id: "admin_reels_list", method: "GET", pattern: "/admin/reels", access: "staff_2fa", description: "Admin reels moderation queue behind 2FA" },
   { id: "admin_reports_list", method: "GET", pattern: "/admin/reports", access: "staff_2fa", permission: "canResolveReports", description: "Admin reports list behind 2FA" },
+  { id: "admin_reports_target_get", method: "GET", pattern: "/admin/reports/target", access: "staff_2fa", description: "Inspect reported post or Reel details behind 2FA" },
   { id: "admin_reel_errors_list", method: "GET", pattern: "/admin/reel-errors", access: "staff_2fa", description: "Admin playback error summary behind 2FA" },
   { id: "admin_roles_list", method: "GET", pattern: "/admin/roles", access: "superadmin_2fa", description: "Superadmin staff roster behind 2FA" },
   { id: "admin_requests_list", method: "GET", pattern: "/admin/requests", access: "staff_2fa", description: "Admin requests list behind 2FA" },
@@ -3987,17 +4429,79 @@ async function handler(req, res) {
       const url = new URL(req.url ?? "/", "https://localhost");
       const rawStatus = url.searchParams.get("status") || "pending";
       const status = rawStatus === "approved" || rawStatus === "rejected" ? rawStatus : "pending";
+      const dir = normalizeSortOrder(
+        url.searchParams.get("sort"),
+        status === "pending" ? "asc" : "desc"
+      );
       const reqLimit = Math.min(25, Math.max(5, Number(url.searchParams.get("limit") || "8")));
       const beforeRaw = url.searchParams.get("before");
       const beforeTs = beforeRaw ? Number(beforeRaw) : null;
-      const dir = status === "pending" ? "asc" : "desc";
-      let q = getAdminDb().collection("posts").where("status", "==", status).orderBy("createdAt", dir).limit(reqLimit + 1);
+      const qParam = (url.searchParams.get("q") || "").trim();
+      const deepBeforeRaw = url.searchParams.get("deepBefore");
+      const deepBeforeTs = deepBeforeRaw ? Number(deepBeforeRaw) : null;
+      const db = getAdminDb();
+      const mapRawPost = (raw) => ({
+        id: raw.id,
+        ...raw.data
+      });
+      const enrichPosts = async (items) => {
+        if (items.length === 0) return items;
+        const userMap = await fetchUserMetaMap(
+          db,
+          items.map((p) => String(p.authorId || ""))
+        );
+        return items.map((p) => {
+          const uMeta = userMap.get(String(p.authorId || ""));
+          const isSuperAuthor = p.authorRole === "superadmin";
+          return {
+            ...p,
+            authorEmail: isSuperAuthor ? "" : p.authorEmail ?? uMeta?.email ?? "",
+            authorVerifiedName: isSuperAuthor ? "" : p.authorVerifiedName ?? uMeta?.verifiedName ?? ""
+          };
+        });
+      };
+      if (qParam) {
+        const result = await runDeepAdminSearch({
+          db,
+          rawQuery: qParam,
+          sortDir: dir,
+          deepBefore: deepBeforeTs && Number.isFinite(deepBeforeTs) ? deepBeforeTs : null,
+          maxReturn: 25,
+          buildScanQuery: () => db.collection("posts").where("status", "==", status).orderBy("createdAt", dir),
+          fetchExactCandidates: async ({ candidates, resolvedEmailUids }) => {
+            const byIdDocs = await getDocsByIds(db, "posts", candidates.ids);
+            const authorUids = Array.from(
+              /* @__PURE__ */ new Set([...candidates.uids, ...resolvedEmailUids])
+            ).slice(0, 4);
+            const authorSnaps = await Promise.all(
+              authorUids.map(
+                (uid) => db.collection("posts").where("authorId", "==", uid).limit(20).get()
+              )
+            );
+            const all = [...byIdDocs];
+            for (const s of authorSnaps) {
+              for (const d of s.docs) {
+                all.push({ id: d.id, data: d.data() });
+              }
+            }
+            return all;
+          },
+          isAllowedDoc: (raw) => String(raw.data.status || "pending") === status,
+          rawToItem: mapRawPost,
+          enrichMatchedItems: enrichPosts,
+          toSearchFields: (p) => toPostSearchFields(p)
+        });
+        res.status(200).json({ posts: result.items, hasMore: false, searchMeta: result.searchMeta });
+        return;
+      }
+      let q = db.collection("posts").where("status", "==", status).orderBy("createdAt", dir).limit(reqLimit + 1);
       if (beforeTs && Number.isFinite(beforeTs)) {
         q = q.startAfter(beforeTs);
       }
       const snap = await q.get();
       const hasMore = snap.docs.length > reqLimit;
-      const posts = snap.docs.slice(0, reqLimit).map((d) => ({ id: d.id, ...d.data() }));
+      const basePosts = snap.docs.slice(0, reqLimit).map((d) => mapRawPost({ id: d.id, data: d.data() }));
+      const posts = await enrichPosts(basePosts);
       res.status(200).json({ posts, hasMore });
       return;
     }
@@ -4010,58 +4514,222 @@ async function handler(req, res) {
       const url = new URL(req.url ?? "/", "https://localhost");
       const rawStatus = url.searchParams.get("status") || "pending";
       const status = rawStatus === "approved" || rawStatus === "rejected" ? rawStatus : "pending";
+      const dir = normalizeSortOrder(url.searchParams.get("sort"), "desc");
       const reqLimit = Math.min(25, Math.max(5, Number(url.searchParams.get("limit") || "8")));
       const beforeRaw = url.searchParams.get("before");
       const beforeTs = beforeRaw ? Number(beforeRaw) : null;
+      const qParam = (url.searchParams.get("q") || "").trim();
+      const deepBeforeRaw = url.searchParams.get("deepBefore");
+      const deepBeforeTs = deepBeforeRaw ? Number(deepBeforeRaw) : null;
       const db = getAdminDb();
-      let q = db.collection("reels").where("status", "==", status).orderBy("createdAt", "desc").limit(reqLimit + 1);
+      const mapRawReel = (raw) => ({
+        id: raw.id,
+        ...raw.data
+      });
+      const enrichReels = async (items) => {
+        if (items.length === 0) return items;
+        const userMap = await fetchUserMetaMap(
+          db,
+          items.map((r) => String(r.submittedBy || r.createdBy || ""))
+        );
+        return items.map((r) => {
+          const subUid = String(r.submittedBy || r.createdBy || "");
+          const uMeta = userMap.get(subUid);
+          const isSuperAuthor = r.submittedByRole === "superadmin";
+          return {
+            ...r,
+            submittedByEmail: isSuperAuthor ? "" : r.submittedByEmail ?? uMeta?.email ?? "",
+            submittedByVerifiedName: isSuperAuthor ? "" : r.submittedByVerifiedName ?? uMeta?.verifiedName ?? ""
+          };
+        });
+      };
+      if (qParam) {
+        const result = await runDeepAdminSearch({
+          db,
+          rawQuery: qParam,
+          sortDir: dir,
+          deepBefore: deepBeforeTs && Number.isFinite(deepBeforeTs) ? deepBeforeTs : null,
+          maxReturn: 25,
+          buildScanQuery: () => db.collection("reels").where("status", "==", status).orderBy("createdAt", dir),
+          fetchExactCandidates: async ({ candidates, resolvedEmailUids }) => {
+            const byIdDocs = await getDocsByIds(db, "reels", candidates.ids);
+            const ytSnaps = await Promise.all(
+              candidates.youtubeIds.map(
+                (yt) => db.collection("reels").where("youtubeId", "==", yt).limit(5).get()
+              )
+            );
+            const authorUids = Array.from(
+              /* @__PURE__ */ new Set([...candidates.uids, ...resolvedEmailUids])
+            ).slice(0, 4);
+            const subSnaps = await Promise.all([
+              ...authorUids.map(
+                (uid) => db.collection("reels").where("submittedBy", "==", uid).limit(20).get()
+              ),
+              ...authorUids.map(
+                (uid) => db.collection("reels").where("createdBy", "==", uid).limit(20).get()
+              )
+            ]);
+            const all = [...byIdDocs];
+            for (const s of [...ytSnaps, ...subSnaps]) {
+              for (const d of s.docs) {
+                all.push({ id: d.id, data: d.data() });
+              }
+            }
+            return all;
+          },
+          isAllowedDoc: (raw) => {
+            const st = raw.data.status ?? (raw.data.active === false ? "rejected" : "approved");
+            return st === status;
+          },
+          rawToItem: mapRawReel,
+          enrichMatchedItems: enrichReels,
+          toSearchFields: (r) => toReelSearchFields(r)
+        });
+        res.status(200).json({ reels: result.items, hasMore: false, searchMeta: result.searchMeta });
+        return;
+      }
+      let q = db.collection("reels").where("status", "==", status).orderBy("createdAt", dir).limit(reqLimit + 1);
       if (beforeTs && Number.isFinite(beforeTs)) {
         q = q.startAfter(beforeTs);
       }
       const snap = await q.get();
       const hasMore = snap.docs.length > reqLimit;
-      const sliced = snap.docs.slice(0, reqLimit);
-      const uids = Array.from(
-        new Set(
-          sliced.map((d) => String(d.data()?.submittedBy || d.data()?.createdBy || "")).filter(Boolean)
-        )
-      );
-      const userMap = /* @__PURE__ */ new Map();
-      if (uids.length > 0) {
-        const userSnaps = await db.getAll(
-          ...uids.map((uid) => db.collection("users").doc(uid)),
-          { fieldMask: ["email", "verifiedName"] }
-        );
-        for (const us of userSnaps) {
+      const sliced = snap.docs.slice(0, reqLimit).map((d) => mapRawReel({ id: d.id, data: d.data() }));
+      const reels = await enrichReels(sliced);
+      res.status(200).json({ reels, hasMore });
+      return;
+    }
+    if (method === "GET" && route === "/admin/reports/target") {
+      const auth = await requireAdminWith2FA(req);
+      if (auth.role !== "superadmin" && !auth.permissions.canResolveReports && !auth.permissions.canModeratePosts && !auth.permissions.canModerateReels && !auth.permissions.canDeletePosts && !auth.permissions.canDeleteReels) {
+        throw new ApiError(403, "FORBIDDEN_PERMISSION", "Report inspection access is not enabled for your admin account.");
+      }
+      enforceRateLimit(auth.uid, "admin_inspect_report_target", 60, 6e4);
+      const url = new URL(req.url ?? "/", "https://localhost");
+      const targetType = url.searchParams.get("type");
+      const targetId = (url.searchParams.get("id") || "").trim();
+      if (targetType !== "post" && targetType !== "reel" || !/^[A-Za-z0-9_-]{4,128}$/.test(targetId)) {
+        throw new ApiError(400, "INVALID_TARGET", "Invalid target type or ID.");
+      }
+      const db = getAdminDb();
+      if (targetType === "post") {
+        const postRef = db.collection("posts").doc(targetId);
+        const [postSnap, commentsSnap] = await Promise.all([
+          postRef.get(),
+          postRef.collection("comments").orderBy("createdAt", "desc").limit(25).get()
+        ]);
+        if (!postSnap.exists) {
+          res.status(200).json({ exists: false, type: "post", id: targetId });
+          return;
+        }
+        const postData = postSnap.data();
+        const comments = commentsSnap.docs.map((c) => ({ id: c.id, ...c.data() }));
+        let authorMeta;
+        const postAuthorId = typeof postData.authorId === "string" ? postData.authorId : "";
+        if (postData.authorRole !== "superadmin" && postAuthorId) {
+          const us = await db.collection("users").doc(postAuthorId).get();
           if (us.exists) {
             const uData = us.data();
-            userMap.set(us.id, { email: uData.email, verifiedName: uData.verifiedName });
+            authorMeta = { email: uData.email, verifiedName: uData.verifiedName };
           }
         }
+        res.status(200).json({
+          exists: true,
+          type: "post",
+          item: { id: postSnap.id, ...postData },
+          authorMeta,
+          comments
+        });
+        return;
       }
-      const reels = sliced.map((d) => {
-        const rData = d.data();
-        const subUid = String(rData.submittedBy || rData.createdBy || "");
-        const uMeta = userMap.get(subUid);
-        const isSuperAuthor = rData.submittedByRole === "superadmin";
-        return {
-          id: d.id,
+      const reelSnap = await db.collection("reels").doc(targetId).get();
+      if (!reelSnap.exists) {
+        res.status(200).json({ exists: false, type: "reel", id: targetId });
+        return;
+      }
+      const rData = reelSnap.data();
+      const subUid = String(rData.submittedBy || rData.createdBy || "");
+      let submittedByEmail = "";
+      let submittedByVerifiedName = "";
+      const isSuperAuthor = rData.submittedByRole === "superadmin";
+      if (!isSuperAuthor && subUid) {
+        const us = await db.collection("users").doc(subUid).get();
+        if (us.exists) {
+          const uData = us.data();
+          submittedByEmail = uData.email ?? "";
+          submittedByVerifiedName = uData.verifiedName ?? "";
+        }
+      }
+      res.status(200).json({
+        exists: true,
+        type: "reel",
+        item: {
+          id: reelSnap.id,
           ...rData,
-          submittedByEmail: isSuperAuthor ? "" : rData.submittedByEmail ?? uMeta?.email ?? "",
-          submittedByVerifiedName: isSuperAuthor ? "" : rData.submittedByVerifiedName ?? uMeta?.verifiedName ?? ""
-        };
+          submittedByEmail,
+          submittedByVerifiedName
+        }
       });
-      res.status(200).json({ reels, hasMore });
       return;
     }
     if (method === "GET" && route === "/admin/reports") {
       const auth = await requireAdminWith2FA(req, { permission: "canResolveReports" });
       enforceRateLimit(auth.uid, "admin_list_reports", 60, 6e4);
       const url = new URL(req.url ?? "/", "https://localhost");
+      const dir = normalizeSortOrder(url.searchParams.get("sort"), "desc");
       const reqLimit = Math.min(25, Math.max(5, Number(url.searchParams.get("limit") || "8")));
       const beforeRaw = url.searchParams.get("before");
       const beforeTs = beforeRaw ? Number(beforeRaw) : null;
-      let q = getAdminDb().collection("reports").where("status", "==", "open").orderBy("createdAt", "desc").limit(reqLimit + 1);
+      const qParam = (url.searchParams.get("q") || "").trim();
+      const deepBeforeRaw = url.searchParams.get("deepBefore");
+      const deepBeforeTs = deepBeforeRaw ? Number(deepBeforeRaw) : null;
+      const db = getAdminDb();
+      const mapRawReport = (raw) => ({
+        id: raw.id,
+        ...raw.data
+      });
+      if (qParam) {
+        const result = await runDeepAdminSearch({
+          db,
+          rawQuery: qParam,
+          sortDir: dir,
+          deepBefore: deepBeforeTs && Number.isFinite(deepBeforeTs) ? deepBeforeTs : null,
+          maxReturn: 25,
+          buildScanQuery: () => db.collection("reports").where("status", "==", "open").orderBy("createdAt", dir),
+          fetchExactCandidates: async ({ candidates, resolvedEmailUids }) => {
+            const byIdDocs = await getDocsByIds(db, "reports", candidates.ids);
+            const targetIds = Array.from(/* @__PURE__ */ new Set([...candidates.ids, ...candidates.uids])).slice(0, 3);
+            const reporterUids = Array.from(
+              /* @__PURE__ */ new Set([...candidates.uids, ...resolvedEmailUids])
+            ).slice(0, 4);
+            const [targetSnaps, reporterSnaps] = await Promise.all([
+              Promise.all(
+                targetIds.map(
+                  (tid) => db.collection("reports").where("targetId", "==", tid).limit(15).get()
+                )
+              ),
+              Promise.all(
+                reporterUids.map(
+                  (uid) => db.collection("reports").where("reporterId", "==", uid).limit(15).get()
+                )
+              )
+            ]);
+            const all = [...byIdDocs];
+            for (const s of [...targetSnaps, ...reporterSnaps]) {
+              for (const d of s.docs) {
+                all.push({ id: d.id, data: d.data() });
+              }
+            }
+            return all;
+          },
+          isAllowedDoc: (raw) => String(raw.data.status || "open") === "open",
+          rawToItem: mapRawReport,
+          toSearchFields: (r) => toReportSearchFields(r)
+        });
+        res.status(200).json({ reports: result.items, hasMore: false, searchMeta: result.searchMeta });
+        return;
+      }
+      let q = db.collection("reports").where("status", "==", "open").orderBy("createdAt", dir).limit(reqLimit + 1);
       if (beforeTs && Number.isFinite(beforeTs)) {
         q = q.startAfter(beforeTs);
       }
@@ -4115,10 +4783,64 @@ async function handler(req, res) {
       const auth = await requireAdminWith2FA(req, true);
       enforceRateLimit(auth.uid, "admin_list_audit", 40, 6e4);
       const url = new URL(req.url ?? "/", "https://localhost");
+      const dir = normalizeSortOrder(url.searchParams.get("sort"), "desc");
       const reqLimit = Math.min(25, Math.max(5, Number(url.searchParams.get("limit") || "8")));
       const beforeRaw = url.searchParams.get("before");
       const beforeTs = beforeRaw ? Number(beforeRaw) : null;
-      let q = getAdminDb().collection("auditLog").orderBy("createdAt", "desc").limit(reqLimit + 1);
+      const qParam = (url.searchParams.get("q") || "").trim();
+      const deepBeforeRaw = url.searchParams.get("deepBefore");
+      const deepBeforeTs = deepBeforeRaw ? Number(deepBeforeRaw) : null;
+      const db = getAdminDb();
+      const mapRawAudit = (raw) => ({
+        id: raw.id,
+        ...raw.data
+      });
+      if (qParam) {
+        const result = await runDeepAdminSearch({
+          db,
+          rawQuery: qParam,
+          sortDir: dir,
+          deepBefore: deepBeforeTs && Number.isFinite(deepBeforeTs) ? deepBeforeTs : null,
+          maxReturn: 25,
+          buildScanQuery: () => db.collection("auditLog").orderBy("createdAt", dir),
+          fetchExactCandidates: async ({ candidates, resolvedEmailUids }) => {
+            const byIdDocs = await getDocsByIds(db, "auditLog", candidates.ids);
+            const actorUids = Array.from(
+              /* @__PURE__ */ new Set([...candidates.uids, ...resolvedEmailUids])
+            ).slice(0, 4);
+            const targetIds = Array.from(/* @__PURE__ */ new Set([...candidates.ids, ...candidates.uids])).slice(0, 3);
+            const [actorSnaps, targetSnaps, emailSnaps] = await Promise.all([
+              Promise.all(
+                actorUids.map(
+                  (uid) => db.collection("auditLog").where("actorId", "==", uid).limit(15).get()
+                )
+              ),
+              Promise.all(
+                targetIds.map(
+                  (tid) => db.collection("auditLog").where("targetId", "==", tid).limit(15).get()
+                )
+              ),
+              Promise.all(
+                candidates.emails.map(
+                  (email) => db.collection("auditLog").where("actorEmail", "==", email).limit(15).get()
+                )
+              )
+            ]);
+            const all = [...byIdDocs];
+            for (const s of [...actorSnaps, ...targetSnaps, ...emailSnaps]) {
+              for (const d of s.docs) {
+                all.push({ id: d.id, data: d.data() });
+              }
+            }
+            return all;
+          },
+          rawToItem: mapRawAudit,
+          toSearchFields: (a) => toAuditSearchFields(a)
+        });
+        res.status(200).json({ audit: result.items, hasMore: false, searchMeta: result.searchMeta });
+        return;
+      }
+      let q = db.collection("auditLog").orderBy("createdAt", dir).limit(reqLimit + 1);
       if (beforeTs && Number.isFinite(beforeTs)) {
         q = q.startAfter(beforeTs);
       }
@@ -4284,11 +5006,12 @@ async function handler(req, res) {
       const auth = await requireAdminWith2FA(req, true);
       enforceRateLimit(auth.uid, "admin_history", 30, 6e4);
       const url = new URL(req.url ?? "/", "https://localhost");
+      const dir = normalizeSortOrder(url.searchParams.get("sort"), "desc");
       const reqLimit = Math.min(20, Math.max(5, Number(url.searchParams.get("limit") || "8")));
       const beforeRaw = url.searchParams.get("before");
       const beforeTs = beforeRaw ? Number(beforeRaw) : null;
       const db = getAdminDb();
-      let q = db.collection("adminHistory").orderBy("createdAt", "desc").limit(reqLimit + 1);
+      let q = db.collection("adminHistory").orderBy("createdAt", dir).limit(reqLimit + 1);
       if (beforeTs && Number.isFinite(beforeTs)) {
         q = q.startAfter(beforeTs);
       }
@@ -4302,7 +5025,7 @@ async function handler(req, res) {
         items = items.slice(0, reqLimit);
       }
       if (!beforeTs && items.length < reqLimit) {
-        const auditSnap = await db.collection("auditLog").orderBy("createdAt", "desc").limit(35).get().catch(() => null);
+        const auditSnap = await db.collection("auditLog").orderBy("createdAt", dir).limit(35).get().catch(() => null);
         if (auditSnap && !auditSnap.empty) {
           const actionMap = {
             admin_appointed: "appointed",
@@ -4328,7 +5051,7 @@ async function handler(req, res) {
               createdAt: row.createdAt
             };
           }).filter((x) => x !== null);
-          items = [...items, ...legacyItems].sort((a, b) => b.createdAt - a.createdAt).slice(0, reqLimit);
+          items = [...items, ...legacyItems].sort((a, b) => dir === "asc" ? a.createdAt - b.createdAt : b.createdAt - a.createdAt).slice(0, reqLimit);
         }
       }
       res.status(200).json({ history: items, hasMore });
@@ -4338,10 +5061,54 @@ async function handler(req, res) {
       const auth = await requireAdminWith2FA(req, { permission: "canViewUsers" });
       enforceRateLimit(auth.uid, "list_users", 40, 6e4);
       const url = new URL(req.url ?? "/", "https://localhost");
+      const dir = normalizeSortOrder(url.searchParams.get("sort"), "desc");
       const reqLimit = Math.min(20, Math.max(5, Number(url.searchParams.get("limit") || "8")));
       const beforeRaw = url.searchParams.get("before");
       const beforeTs = beforeRaw ? Number(beforeRaw) : null;
-      let q = getAdminDb().collection("users").orderBy("createdAt", "desc").limit(reqLimit + 1);
+      const qParam = (url.searchParams.get("q") || "").trim();
+      const deepBeforeRaw = url.searchParams.get("deepBefore");
+      const deepBeforeTs = deepBeforeRaw ? Number(deepBeforeRaw) : null;
+      const db = getAdminDb();
+      const mapRawUser = (raw) => ({
+        id: raw.id,
+        uid: raw.id,
+        ...raw.data
+      });
+      if (qParam) {
+        const result = await runDeepAdminSearch({
+          db,
+          rawQuery: qParam,
+          sortDir: dir,
+          deepBefore: deepBeforeTs && Number.isFinite(deepBeforeTs) ? deepBeforeTs : null,
+          maxReturn: 25,
+          buildScanQuery: () => db.collection("users").orderBy("createdAt", dir),
+          fetchExactCandidates: async ({ candidates }) => {
+            const byIdDocs = await getDocsByIds(db, "users", [...candidates.uids, ...candidates.ids]);
+            const emailSnaps = await Promise.all(
+              candidates.emails.map(
+                (email) => db.collection("users").where("email", "==", email).limit(5).get()
+              )
+            );
+            const all = [...byIdDocs];
+            for (const s of emailSnaps) {
+              for (const d of s.docs) {
+                all.push({ id: d.id, data: d.data() });
+              }
+            }
+            return all;
+          },
+          rawToItem: mapRawUser,
+          toSearchFields: (u) => toUserSearchFields(u)
+        });
+        const cleanUsers = result.items.map((item) => {
+          const copy = { ...item };
+          delete copy.id;
+          return copy;
+        });
+        res.status(200).json({ users: cleanUsers, hasMore: false, searchMeta: result.searchMeta });
+        return;
+      }
+      let q = db.collection("users").orderBy("createdAt", dir).limit(reqLimit + 1);
       if (beforeTs && Number.isFinite(beforeTs)) {
         q = q.startAfter(beforeTs);
       }

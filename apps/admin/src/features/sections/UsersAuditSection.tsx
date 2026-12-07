@@ -1,11 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatRelativeTime,
+  matchesSearchFields,
+  parseUniversalSearchQuery,
+  toAuditSearchFields,
+  toUserSearchFields,
+  type AdminSortOrder,
   type AuditLogRecord,
+  type SearchMeta,
   type UserProfile,
 } from '@muslimtube/shared';
-import { Button, Chip, Input, Skeleton } from '@/design/components';
+import {
+  Button,
+  Chip,
+  CopyCodeChip,
+  Skeleton,
+  UniversalSearchBar,
+  type QuickFilterOption,
+} from '@/design/components';
 import { useAdminAuth } from '@/features/auth/adminAuthContext';
+import { useAdminDeepSearch } from '@/features/shared/useAdminDeepSearch';
 import { getCachedSection, invalidateAdminCache, setCachedSection } from '@/lib/adminCache';
 import { adminApi } from '@/lib/api';
 import { mockAuditLog, mockUsers } from '@/lib/devPreview';
@@ -14,6 +28,18 @@ import { useDialog } from '@/overlays';
 
 const USERS_PAGE_SIZE = 8;
 const AUDIT_PAGE_SIZE = 8;
+
+const USER_QUICK_FILTERS: QuickFilterOption[] = [
+  { label: 'Active', token: 'status:active' },
+  { label: 'Suspended', token: 'status:suspended' },
+];
+
+const AUDIT_QUICK_FILTERS: QuickFilterOption[] = [
+  { label: 'Revokes', token: 'revoked' },
+  { label: 'Suspensions', token: 'suspend' },
+  { label: 'Moderation', token: 'moderate' },
+  { label: 'Reports', token: 'report' },
+];
 
 export default function UsersAuditSection() {
   const { user, runWithStepUp } = useAdminAuth();
@@ -24,69 +50,148 @@ export default function UsersAuditSection() {
   const canViewUsers = isSuper || user?.permissions.canViewUsers === true;
 
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [usersSortOrder, setUsersSortOrder] = useState<AdminSortOrder>('desc');
   const [hasMoreUsers, setHasMoreUsers] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMoreUsers, setLoadingMoreUsers] = useState(false);
-  const [search, setSearch] = useState('');
 
   const [audit, setAudit] = useState<AuditLogRecord[]>([]);
+  const [auditSortOrder, setAuditSortOrder] = useState<AdminSortOrder>('desc');
   const [hasMoreAudit, setHasMoreAudit] = useState(false);
   const [loadingAudit, setLoadingAudit] = useState(isSuper);
   const [loadingMoreAudit, setLoadingMoreAudit] = useState(false);
   const lastAuditCreatedAtRef = useRef<number | null>(null);
 
-  const loadInitialData = useCallback(
+  const fetchDeepUsers = useCallback(
+    async ({
+      q,
+      deepBefore,
+      sortOrder: dir,
+    }: {
+      q: string;
+      deepBefore?: number;
+      sortOrder: AdminSortOrder;
+    }) => {
+      const beforeParam = deepBefore !== undefined ? `&deepBefore=${encodeURIComponent(String(deepBefore))}` : '';
+      const res = await adminApi<{ users: UserProfile[]; searchMeta?: SearchMeta }>(
+        `/api/admin/users?sort=${dir}&q=${encodeURIComponent(q)}${beforeParam}`,
+      );
+      return { items: res.users ?? [], searchMeta: res.searchMeta };
+    },
+    [],
+  );
+
+  const usersDeepSearch = useAdminDeepSearch<UserProfile>({
+    fetchPage: fetchDeepUsers,
+    getKey: (u) => u.uid,
+    sortOrder: usersSortOrder,
+    devPreview,
+    onError: (err) => {
+      void alert({
+        title: 'User search failed',
+        message: err instanceof Error ? err.message : 'Could not search users.',
+      });
+    },
+  });
+
+  const fetchDeepAudit = useCallback(
+    async ({
+      q,
+      deepBefore,
+      sortOrder: dir,
+    }: {
+      q: string;
+      deepBefore?: number;
+      sortOrder: AdminSortOrder;
+    }) => {
+      const beforeParam = deepBefore !== undefined ? `&deepBefore=${encodeURIComponent(String(deepBefore))}` : '';
+      const res = await adminApi<{ audit: AuditLogRecord[]; searchMeta?: SearchMeta }>(
+        `/api/admin/audit-log?sort=${dir}&q=${encodeURIComponent(q)}${beforeParam}`,
+      );
+      return { items: res.audit ?? [], searchMeta: res.searchMeta };
+    },
+    [],
+  );
+
+  const auditDeepSearch = useAdminDeepSearch<AuditLogRecord>({
+    fetchPage: fetchDeepAudit,
+    getKey: (a) => a.id,
+    sortOrder: auditSortOrder,
+    devPreview,
+    onError: (err) => {
+      void alert({
+        title: 'Audit search failed',
+        message: err instanceof Error ? err.message : 'Could not search security log.',
+      });
+    },
+  });
+
+  const loadUsersFirst = useCallback(
     async (force = false) => {
       if (!canViewUsers) {
         setLoading(false);
-        setLoadingAudit(false);
         return;
       }
-
       if (devPreview) {
         setUsers([...mockUsers]);
-        setAudit([...mockAuditLog]);
         setHasMoreUsers(false);
-        setHasMoreAudit(false);
         setLoading(false);
+        return;
+      }
+      const cacheKey = `users:first:${usersSortOrder}`;
+      if (!force) {
+        const cached = getCachedSection<{ users: UserProfile[]; hasMore: boolean }>(cacheKey);
+        if (cached) {
+          setUsers(cached.users);
+          setHasMoreUsers(cached.hasMore);
+          setLoading(false);
+          return;
+        }
+      }
+      setLoading(true);
+      try {
+        const usersRes = await adminApi<{ users: UserProfile[]; hasMore: boolean }>(
+          `/api/admin/users?sort=${usersSortOrder}&limit=${USERS_PAGE_SIZE}`,
+        );
+        setUsers(usersRes.users);
+        setHasMoreUsers(usersRes.hasMore);
+        setCachedSection(cacheKey, { users: usersRes.users, hasMore: usersRes.hasMore });
+      } finally {
+        setLoading(false);
+      }
+    },
+    [canViewUsers, devPreview, usersSortOrder],
+  );
+
+  const loadAuditFirst = useCallback(
+    async (force = false) => {
+      if (!isSuper) {
         setLoadingAudit(false);
         return;
       }
-
+      if (devPreview) {
+        setAudit([...mockAuditLog]);
+        setHasMoreAudit(false);
+        setLoadingAudit(false);
+        return;
+      }
+      const cacheKey = `audit:first:${auditSortOrder}`;
       if (!force) {
-        const cachedUsers = getCachedSection<{ users: UserProfile[]; hasMore: boolean }>('users:first');
-        const cachedAudit = isSuper
-          ? getCachedSection<{ audit: AuditLogRecord[]; hasMore: boolean }>('audit:first')
-          : null;
-        if (cachedUsers && (!isSuper || cachedAudit)) {
-          setUsers(cachedUsers.users);
-          setHasMoreUsers(cachedUsers.hasMore);
-          if (cachedAudit) {
-            setAudit(cachedAudit.audit);
-            setHasMoreAudit(cachedAudit.hasMore);
-          }
-          setLoading(false);
+        const cached = getCachedSection<{ audit: AuditLogRecord[]; hasMore: boolean }>(cacheKey);
+        if (cached) {
+          setAudit(cached.audit);
+          setHasMoreAudit(cached.hasMore);
+          lastAuditCreatedAtRef.current =
+            cached.audit.length > 0 ? cached.audit[cached.audit.length - 1].createdAt ?? null : null;
           setLoadingAudit(false);
           return;
         }
       }
-
+      setLoadingAudit(true);
       try {
-        const [usersRes, auditRes] = await Promise.all([
-          adminApi<{ users: UserProfile[]; hasMore: boolean }>(
-            `/api/admin/users?limit=${USERS_PAGE_SIZE}`,
-          ),
-          isSuper
-            ? adminApi<{ audit: AuditLogRecord[]; hasMore?: boolean }>(
-                `/api/admin/audit-log?limit=${AUDIT_PAGE_SIZE}`,
-              ).catch(() => null)
-            : Promise.resolve(null),
-        ]);
-
-        setUsers(usersRes.users);
-        setHasMoreUsers(usersRes.hasMore);
-        setCachedSection('users:first', { users: usersRes.users, hasMore: usersRes.hasMore });
-
+        const auditRes = await adminApi<{ audit: AuditLogRecord[]; hasMore?: boolean }>(
+          `/api/admin/audit-log?sort=${auditSortOrder}&limit=${AUDIT_PAGE_SIZE}`,
+        ).catch(() => null);
         if (auditRes) {
           const nextAudit = auditRes.audit ?? [];
           lastAuditCreatedAtRef.current =
@@ -94,22 +199,28 @@ export default function UsersAuditSection() {
           const moreAudit = auditRes.hasMore === true;
           setAudit(nextAudit);
           setHasMoreAudit(moreAudit);
-          setCachedSection('audit:first', { audit: nextAudit, hasMore: moreAudit });
+          setCachedSection(cacheKey, { audit: nextAudit, hasMore: moreAudit });
         }
       } finally {
-        setLoading(false);
         setLoadingAudit(false);
       }
     },
-    [canViewUsers, devPreview, isSuper],
+    [auditSortOrder, devPreview, isSuper],
   );
 
   useEffect(() => {
     const id = window.setTimeout(() => {
-      void loadInitialData(false);
+      void loadUsersFirst(false);
     }, 0);
     return () => window.clearTimeout(id);
-  }, [loadInitialData]);
+  }, [loadUsersFirst]);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      void loadAuditFirst(false);
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [loadAuditFirst]);
 
   const loadMoreUsers = async () => {
     if (loadingMoreUsers || users.length === 0) return;
@@ -117,7 +228,7 @@ export default function UsersAuditSection() {
     try {
       const lastTs = users[users.length - 1]?.createdAt;
       const res = await adminApi<{ users: UserProfile[]; hasMore: boolean }>(
-        `/api/admin/users?limit=${USERS_PAGE_SIZE}&before=${encodeURIComponent(String(lastTs))}`,
+        `/api/admin/users?sort=${usersSortOrder}&limit=${USERS_PAGE_SIZE}&before=${encodeURIComponent(String(lastTs))}`,
       );
       setHasMoreUsers(res.hasMore);
       setUsers((prev) => {
@@ -134,7 +245,7 @@ export default function UsersAuditSection() {
     setLoadingMoreAudit(true);
     try {
       const res = await adminApi<{ audit: AuditLogRecord[]; hasMore?: boolean }>(
-        `/api/admin/audit-log?limit=${AUDIT_PAGE_SIZE}&before=${encodeURIComponent(String(lastAuditCreatedAtRef.current))}`,
+        `/api/admin/audit-log?sort=${auditSortOrder}&limit=${AUDIT_PAGE_SIZE}&before=${encodeURIComponent(String(lastAuditCreatedAtRef.current))}`,
       );
       const next = res.audit ?? [];
       if (next.length > 0) {
@@ -173,6 +284,7 @@ export default function UsersAuditSection() {
       setUsers((prev) =>
         prev.map((u) => (u.uid === target.uid ? { ...u, suspended: nextSuspended } : u)),
       );
+      usersDeepSearch.updateServerItem(target.uid, (u) => ({ ...u, suspended: nextSuspended }));
       toast({
         message: nextSuspended ? 'User suspended' : 'User unsuspended',
         tone: 'success',
@@ -185,17 +297,29 @@ export default function UsersAuditSection() {
     }
   };
 
+  const activeSourceUsers = usersDeepSearch.serverItems ?? users;
+
   const filteredUsers = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return users;
-    return users.filter(
-      (u) =>
-        u.name.toLowerCase().includes(q) ||
-        (u.verifiedName ?? '').toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q) ||
-        u.country.toLowerCase().includes(q),
+    const parsed = parseUniversalSearchQuery(usersDeepSearch.searchText);
+    const list = activeSourceUsers.filter((u) =>
+      matchesSearchFields(parsed, toUserSearchFields(u)),
     );
-  }, [users, search]);
+    return [...list].sort((a, b) =>
+      usersSortOrder === 'asc' ? a.createdAt - b.createdAt : b.createdAt - a.createdAt,
+    );
+  }, [activeSourceUsers, usersDeepSearch.searchText, usersSortOrder]);
+
+  const activeSourceAudit = auditDeepSearch.serverItems ?? audit;
+
+  const filteredAudit = useMemo(() => {
+    const parsed = parseUniversalSearchQuery(auditDeepSearch.searchText);
+    const list = activeSourceAudit.filter((entry) =>
+      matchesSearchFields(parsed, toAuditSearchFields(entry)),
+    );
+    return [...list].sort((a, b) =>
+      auditSortOrder === 'asc' ? a.createdAt - b.createdAt : b.createdAt - a.createdAt,
+    );
+  }, [activeSourceAudit, auditDeepSearch.searchText, auditSortOrder]);
 
   if (!canViewUsers) {
     return (
@@ -221,14 +345,31 @@ export default function UsersAuditSection() {
       <section className="adm-card">
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', justifyContent: 'space-between', alignItems: 'center' }}>
           <h2 style={{ fontSize: '15.5px' }}>Members ({filteredUsers.length})</h2>
-          <div style={{ width: '240px', maxWidth: '100%' }}>
-            <Input
-              placeholder="Search name, email, country"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
         </div>
+
+        <UniversalSearchBar
+          value={usersDeepSearch.searchText}
+          onChange={usersDeepSearch.setSearchText}
+          sortOrder={usersSortOrder}
+          onSortOrderChange={(nextDir) => {
+            setUsersSortOrder(nextDir);
+            if (usersDeepSearch.activeServerQuery) {
+              void usersDeepSearch.triggerDeepSearch(usersDeepSearch.activeServerQuery, nextDir);
+            }
+          }}
+          placeholder="Search UID, email, nickname, Google name, country, or uid: email: status:suspended after:"
+          localCount={filteredUsers.length}
+          loadedCount={activeSourceUsers.length}
+          quickFilters={USER_QUICK_FILTERS}
+          supportsDeepSearch={!devPreview}
+          searching={usersDeepSearch.searching}
+          digging={usersDeepSearch.digging}
+          activeServerQuery={usersDeepSearch.activeServerQuery}
+          searchMeta={usersDeepSearch.searchMeta}
+          onDeepSearch={() => void usersDeepSearch.triggerDeepSearch()}
+          onDigDeeper={() => void usersDeepSearch.triggerDigDeeper()}
+          onClearSearch={usersDeepSearch.resetDeepSearch}
+        />
 
         {loading ? (
           <Skeleton width="100%" height={120} radius={12} />
@@ -254,23 +395,32 @@ export default function UsersAuditSection() {
                   return (
                     <tr key={u.uid}>
                       <td data-label="Nickname" style={{ fontWeight: 700 }}>
-                        <span>{u.name}</span>
-                        {changedNickname ? (
-                          <span
-                            style={{
-                              display: 'inline-block',
-                              marginInlineStart: '6px',
-                              fontSize: '11px',
-                              fontWeight: 700,
-                              color: 'var(--emerald-deep)',
-                              background: 'var(--emerald-soft)',
-                              padding: '1px 6px',
-                              borderRadius: '999px',
-                            }}
-                          >
-                            Edited
-                          </span>
-                        ) : null}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
+                          <div>
+                            <span>{u.name}</span>
+                            {changedNickname ? (
+                              <span
+                                style={{
+                                  display: 'inline-block',
+                                  marginInlineStart: '6px',
+                                  fontSize: '11px',
+                                  fontWeight: 700,
+                                  color: 'var(--emerald-deep)',
+                                  background: 'var(--emerald-soft)',
+                                  padding: '1px 6px',
+                                  borderRadius: '999px',
+                                }}
+                              >
+                                Edited
+                              </span>
+                            ) : null}
+                          </div>
+                          <CopyCodeChip
+                            label="UID"
+                            value={u.uid}
+                            onCopied={(lbl) => toast({ message: `${lbl} copied`, tone: 'info' })}
+                          />
+                        </div>
                       </td>
                       <td data-label="Google name" style={{ color: 'var(--text-dim)' }}>
                         {verified || '—'}
@@ -305,7 +455,7 @@ export default function UsersAuditSection() {
           </div>
         )}
 
-        {hasMoreUsers ? (
+        {hasMoreUsers && !usersDeepSearch.serverItems ? (
           <div style={{ display: 'flex', justifyContent: 'center', paddingTop: '4px' }}>
             <Button
               size="sm"
@@ -322,13 +472,41 @@ export default function UsersAuditSection() {
       {isSuper ? (
         <section className="adm-card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-            <h2 style={{ fontSize: '15.5px' }}>Security activity log ({audit.length})</h2>
+            <h2 style={{ fontSize: '15.5px' }}>Security activity log ({filteredAudit.length})</h2>
           </div>
+
+          <UniversalSearchBar
+            value={auditDeepSearch.searchText}
+            onChange={auditDeepSearch.setSearchText}
+            sortOrder={auditSortOrder}
+            onSortOrderChange={(nextDir) => {
+              setAuditSortOrder(nextDir);
+              if (auditDeepSearch.activeServerQuery) {
+                void auditDeepSearch.triggerDeepSearch(auditDeepSearch.activeServerQuery, nextDir);
+              }
+            }}
+            placeholder="Search actor email, actor UID, action, target ID, or uid: id: after:"
+            localCount={filteredAudit.length}
+            loadedCount={activeSourceAudit.length}
+            quickFilters={AUDIT_QUICK_FILTERS}
+            supportsDeepSearch={!devPreview}
+            searching={auditDeepSearch.searching}
+            digging={auditDeepSearch.digging}
+            activeServerQuery={auditDeepSearch.activeServerQuery}
+            searchMeta={auditDeepSearch.searchMeta}
+            onDeepSearch={() => void auditDeepSearch.triggerDeepSearch()}
+            onDigDeeper={() => void auditDeepSearch.triggerDigDeeper()}
+            onClearSearch={auditDeepSearch.resetDeepSearch}
+          />
 
           {loadingAudit ? (
             <Skeleton width="100%" height={100} radius={12} />
-          ) : audit.length === 0 ? (
-            <p style={{ fontSize: '13.5px', color: 'var(--text-dim)' }}>No recent security events.</p>
+          ) : filteredAudit.length === 0 ? (
+            <p style={{ fontSize: '13.5px', color: 'var(--text-dim)' }}>
+              {auditDeepSearch.searchText.trim()
+                ? 'No security events match your search.'
+                : 'No recent security events.'}
+            </p>
           ) : (
             <div className="adm-table-wrap">
               <table className="adm-table">
@@ -341,16 +519,36 @@ export default function UsersAuditSection() {
                   </tr>
                 </thead>
                 <tbody>
-                  {audit.map((entry) => (
+                  {filteredAudit.map((entry) => (
                     <tr key={entry.id}>
-                      <td data-label="Actor">{entry.actorEmail}</td>
+                      <td data-label="Actor">
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'flex-start' }}>
+                          <span>{entry.actorEmail}</span>
+                          {entry.actorId ? (
+                            <CopyCodeChip
+                              label="UID"
+                              value={entry.actorId}
+                              onCopied={(lbl) => toast({ message: `${lbl} copied`, tone: 'info' })}
+                            />
+                          ) : null}
+                        </div>
+                      </td>
                       <td data-label="Action">
                         <Chip>{entry.action}</Chip>
                       </td>
                       <td data-label="Target">
-                        <code>
-                          {entry.targetType}:{entry.targetId}
-                        </code>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'flex-start' }}>
+                          <code>
+                            {entry.targetType}:{entry.targetId}
+                          </code>
+                          {entry.targetId ? (
+                            <CopyCodeChip
+                              label="Target"
+                              value={entry.targetId}
+                              onCopied={() => toast({ message: 'Target ID copied', tone: 'info' })}
+                            />
+                          ) : null}
+                        </div>
                       </td>
                       <td data-label="When">{formatRelativeTime(entry.createdAt)}</td>
                     </tr>
@@ -360,7 +558,7 @@ export default function UsersAuditSection() {
             </div>
           )}
 
-          {hasMoreAudit ? (
+          {hasMoreAudit && !auditDeepSearch.serverItems ? (
             <div style={{ display: 'flex', justifyContent: 'center', paddingTop: '4px' }}>
               <Button
                 size="sm"

@@ -1,14 +1,29 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
   formatRelativeTime,
+  matchesSearchFields,
+  parseUniversalSearchQuery,
   resolveAdminPermissions,
+  toAdminHistorySearchFields,
+  toAdminRequestSearchFields,
   type AdminHistoryRecord,
   type AdminPermissions,
   type AdminRequestRecord,
+  type AdminSortOrder,
   type RoleRecord,
 } from '@muslimtube/shared';
-import { AuthorBadgeName, Button, Chip, Icon, IconButton, Input, Skeleton } from '@/design/components';
+import {
+  AuthorBadgeName,
+  Button,
+  Chip,
+  CopyCodeChip,
+  Icon,
+  IconButton,
+  Input,
+  Skeleton,
+  UniversalSearchBar,
+} from '@/design/components';
 import { useAdminAuth } from '@/features/auth/adminAuthContext';
 import { getCachedSection, invalidateAdminCache, setCachedSection } from '@/lib/adminCache';
 import { adminApi } from '@/lib/api';
@@ -59,6 +74,10 @@ export default function TeamSection() {
 
   const [loading, setLoading] = useState(true);
   const [subTab, setSubTab] = useState<'requests' | 'history'>('requests');
+  const [staffSearch, setStaffSearch] = useState('');
+  const [staffSortOrder, setStaffSortOrder] = useState<AdminSortOrder>('desc');
+  const [reqHistSearch, setReqHistSearch] = useState('');
+  const [reqHistSortOrder, setReqHistSortOrder] = useState<AdminSortOrder>('desc');
 
   const [appointEmail, setAppointEmail] = useState('');
   const [reqEmail, setReqEmail] = useState('');
@@ -82,7 +101,7 @@ export default function TeamSection() {
       return;
     }
 
-    const cacheKey = `team:${user.uid}:${isSuper}`;
+    const cacheKey = `team:${user.uid}:${isSuper}:${reqHistSortOrder}`;
     if (!force) {
       const cached = getCachedSection<{
         roles: RoleRecord[];
@@ -113,7 +132,7 @@ export default function TeamSection() {
           ),
           adminApi<{ invites: InviteItem[] }>('/api/admin/invites'),
           adminApi<{ history: AdminHistoryRecord[]; hasMore?: boolean }>(
-            `/api/admin/history?limit=${TEAM_PAGE_SIZE}`,
+            `/api/admin/history?sort=${reqHistSortOrder}&limit=${TEAM_PAGE_SIZE}`,
           ).catch(() => ({ history: [], hasMore: false })),
         ]);
         const nextRoles = rolesRes.roles ?? [];
@@ -161,7 +180,7 @@ export default function TeamSection() {
     } finally {
       setLoading(false);
     }
-  }, [devPreview, isSuper, user]);
+  }, [devPreview, isSuper, reqHistSortOrder, user]);
 
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -197,7 +216,7 @@ export default function TeamSection() {
     try {
       const lastTs = history[history.length - 1]?.createdAt;
       const res = await adminApi<{ history: AdminHistoryRecord[]; hasMore?: boolean }>(
-        `/api/admin/history?limit=${TEAM_PAGE_SIZE}&before=${encodeURIComponent(String(lastTs))}`,
+        `/api/admin/history?sort=${reqHistSortOrder}&limit=${TEAM_PAGE_SIZE}&before=${encodeURIComponent(String(lastTs))}`,
       );
       setHasMoreHist(res.hasMore === true);
       setHistory((prev) => {
@@ -369,6 +388,45 @@ export default function TeamSection() {
   const activeStaffEmails = new Set(roles.map((r) => r.email.toLowerCase()));
   const pendingInviteEmails = new Set(invites.map((i) => i.email.toLowerCase()));
 
+  const filteredRoles = useMemo(() => {
+    const parsed = parseUniversalSearchQuery(staffSearch);
+    const list = roles.filter((r) =>
+      matchesSearchFields(parsed, {
+        id: r.uid,
+        uids: [r.uid, r.appointedBy],
+        emails: [r.email],
+        names: [r.name],
+        statuses: [r.role],
+        types: [r.role],
+        createdAt: r.createdAt,
+        extraText: [r.appointedBy],
+      }),
+    );
+    return [...list].sort((a, b) =>
+      staffSortOrder === 'asc' ? a.createdAt - b.createdAt : b.createdAt - a.createdAt,
+    );
+  }, [roles, staffSearch, staffSortOrder]);
+
+  const filteredRequests = useMemo(() => {
+    const parsed = parseUniversalSearchQuery(reqHistSearch);
+    const list = requests.filter((reqItem) =>
+      matchesSearchFields(parsed, toAdminRequestSearchFields(reqItem)),
+    );
+    return [...list].sort((a, b) =>
+      reqHistSortOrder === 'asc' ? a.createdAt - b.createdAt : b.createdAt - a.createdAt,
+    );
+  }, [reqHistSearch, reqHistSortOrder, requests]);
+
+  const filteredHistory = useMemo(() => {
+    const parsed = parseUniversalSearchQuery(reqHistSearch);
+    const list = history.filter((h) =>
+      matchesSearchFields(parsed, toAdminHistorySearchFields(h)),
+    );
+    return [...list].sort((a, b) =>
+      reqHistSortOrder === 'asc' ? a.createdAt - b.createdAt : b.createdAt - a.createdAt,
+    );
+  }, [history, reqHistSearch, reqHistSortOrder]);
+
   return (
     <div className="adm-stack">
       <div className="adm-page-head">
@@ -403,7 +461,20 @@ export default function TeamSection() {
           </section>
 
           <section className="adm-card">
-            <h2 style={{ fontSize: '15.5px' }}>Staff members ({roles.length})</h2>
+            <h2 style={{ fontSize: '15.5px' }}>Staff members ({filteredRoles.length})</h2>
+            <UniversalSearchBar
+              value={staffSearch}
+              onChange={setStaffSearch}
+              sortOrder={staffSortOrder}
+              onSortOrderChange={setStaffSortOrder}
+              placeholder="Search staff UID, email, name, role, or uid: email:"
+              localCount={filteredRoles.length}
+              loadedCount={roles.length}
+              quickFilters={[
+                { label: 'Superadmin', token: 'type:superadmin' },
+                { label: 'Admin', token: 'type:admin' },
+              ]}
+            />
             {loading ? (
               <Skeleton width="100%" height={90} radius={12} />
             ) : (
@@ -419,10 +490,17 @@ export default function TeamSection() {
                     </tr>
                   </thead>
                   <tbody>
-                    {roles.map((r) => (
+                    {filteredRoles.map((r) => (
                       <tr key={r.uid}>
                         <td data-label="Identity">
-                          <AuthorBadgeName name={r.name} role={r.role} badgeSize={14} />
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'flex-start' }}>
+                            <AuthorBadgeName name={r.name} role={r.role} badgeSize={14} />
+                            <CopyCodeChip
+                              label="UID"
+                              value={r.uid}
+                              onCopied={(lbl) => toast({ message: `${lbl} copied`, tone: 'info' })}
+                            />
+                          </div>
                         </td>
                         <td data-label="Email">{r.email}</td>
                         <td data-label="Role">
@@ -490,25 +568,48 @@ export default function TeamSection() {
                   className={`adm-tab-btn ${subTab === 'requests' ? 'adm-tab-btn--active' : ''}`}
                   onClick={() => setSubTab('requests')}
                 >
-                  Admin Requests ({requests.filter((r) => r.status === 'pending').length} pending)
+                  Admin Requests ({filteredRequests.filter((r) => r.status === 'pending').length} pending)
                 </button>
                 <button
                   type="button"
                   className={`adm-tab-btn ${subTab === 'history' ? 'adm-tab-btn--active' : ''}`}
                   onClick={() => setSubTab('history')}
                 >
-                  Admin History ({history.length})
+                  Admin History ({filteredHistory.length})
                 </button>
               </div>
             </div>
 
+            <UniversalSearchBar
+              value={reqHistSearch}
+              onChange={setReqHistSearch}
+              sortOrder={reqHistSortOrder}
+              onSortOrderChange={setReqHistSortOrder}
+              placeholder="Search UID, email, phone, name, action, note, or uid: status:pending after:"
+              localCount={subTab === 'requests' ? filteredRequests.length : filteredHistory.length}
+              loadedCount={subTab === 'requests' ? requests.length : history.length}
+              quickFilters={
+                subTab === 'requests'
+                  ? [
+                      { label: 'Pending', token: 'status:pending' },
+                      { label: 'Approved', token: 'status:approved' },
+                      { label: 'Rejected', token: 'status:rejected' },
+                    ]
+                  : [
+                      { label: 'Revoked', token: 'revoked' },
+                      { label: 'Appointed', token: 'appointed' },
+                      { label: 'Powers', token: 'permissions_updated' },
+                    ]
+              }
+            />
+
             {subTab === 'requests' ? (
-              requests.length === 0 ? (
-                <p style={{ fontSize: '13.5px', color: 'var(--text-dim)' }}>No admin requests.</p>
+              filteredRequests.length === 0 ? (
+                <p style={{ fontSize: '13.5px', color: 'var(--text-dim)' }}>No admin requests match.</p>
               ) : (
                 <>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    {requests.map((reqItem) => {
+                    {filteredRequests.map((reqItem) => {
                       const emailLower = reqItem.targetEmail.toLowerCase();
                       const isLaterRevoked =
                         Boolean(reqItem.revokedAt) ||
@@ -602,12 +703,12 @@ export default function TeamSection() {
                   ) : null}
                 </>
               )
-            ) : history.length === 0 ? (
-              <p style={{ fontSize: '13.5px', color: 'var(--text-dim)' }}>No admin team history yet.</p>
+            ) : filteredHistory.length === 0 ? (
+              <p style={{ fontSize: '13.5px', color: 'var(--text-dim)' }}>No admin team history matches.</p>
             ) : (
               <>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {history.map((h) => (
+                  {filteredHistory.map((h) => (
                     <div
                       key={h.id}
                       style={{

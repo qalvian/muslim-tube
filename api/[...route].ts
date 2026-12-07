@@ -36,12 +36,18 @@ import {
   likeToggleSchema,
   moderatePostSchema,
   moderateReelSchema,
+  normalizeSortOrder,
   pinContentSchema,
   resolveAdminPermissions,
   resolveReportSchema,
   revokeAdminSchema,
   submitUserReelsSchema,
   suspendUserSchema,
+  toAuditSearchFields,
+  toPostSearchFields,
+  toReelSearchFields,
+  toReportSearchFields,
+  toUserSearchFields,
   totpCodeSchema,
   totpVerifySchema,
   updateAdminPermissionsSchema,
@@ -51,10 +57,21 @@ import {
   type AdminPermissions,
   type AdminRequestStatus,
   type AppPublicConfig,
+  type AuditLogRecord,
   type DailyStreakSummary,
+  type PostRecord,
+  type ReelRecord,
+  type ReportRecord,
   type Role,
   type SessionResponse,
+  type UserProfile,
 } from '@muslimtube/shared';
+import {
+  fetchUserMetaMap,
+  getDocsByIds,
+  runDeepAdminSearch,
+  type RawDocItem,
+} from './lib/adminSearch.js';
 import { writeAuditLog } from './lib/audit.js';
 import {
   assertNotSuspended,
@@ -2989,12 +3006,76 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       const url = new URL(req.url ?? '/', 'https://localhost');
       const rawStatus = url.searchParams.get('status') || 'pending';
       const status = rawStatus === 'approved' || rawStatus === 'rejected' ? rawStatus : 'pending';
+      const dir = normalizeSortOrder(
+        url.searchParams.get('sort'),
+        status === 'pending' ? 'asc' : 'desc',
+      );
       const reqLimit = Math.min(25, Math.max(5, Number(url.searchParams.get('limit') || '8')));
       const beforeRaw = url.searchParams.get('before');
       const beforeTs = beforeRaw ? Number(beforeRaw) : null;
+      const qParam = (url.searchParams.get('q') || '').trim();
+      const deepBeforeRaw = url.searchParams.get('deepBefore');
+      const deepBeforeTs = deepBeforeRaw ? Number(deepBeforeRaw) : null;
+      const db = getAdminDb();
 
-      const dir = status === 'pending' ? 'asc' : 'desc';
-      let q = getAdminDb()
+      const mapRawPost = (raw: RawDocItem): PostRecord => ({
+        id: raw.id,
+        ...(raw.data as Omit<PostRecord, 'id'>),
+      });
+      const enrichPosts = async (items: PostRecord[]): Promise<PostRecord[]> => {
+        if (items.length === 0) return items;
+        const userMap = await fetchUserMetaMap(
+          db,
+          items.map((p) => String(p.authorId || '')),
+        );
+        return items.map((p) => {
+          const uMeta = userMap.get(String(p.authorId || ''));
+          const isSuperAuthor = p.authorRole === 'superadmin';
+          return {
+            ...p,
+            authorEmail: isSuperAuthor ? '' : (p.authorEmail ?? uMeta?.email ?? ''),
+            authorVerifiedName: isSuperAuthor ? '' : (p.authorVerifiedName ?? uMeta?.verifiedName ?? ''),
+          };
+        });
+      };
+
+      if (qParam) {
+        const result = await runDeepAdminSearch<PostRecord>({
+          db,
+          rawQuery: qParam,
+          sortDir: dir,
+          deepBefore: deepBeforeTs && Number.isFinite(deepBeforeTs) ? deepBeforeTs : null,
+          maxReturn: 25,
+          buildScanQuery: () =>
+            db.collection('posts').where('status', '==', status).orderBy('createdAt', dir),
+          fetchExactCandidates: async ({ candidates, resolvedEmailUids }) => {
+            const byIdDocs = await getDocsByIds(db, 'posts', candidates.ids);
+            const authorUids = Array.from(
+              new Set([...candidates.uids, ...resolvedEmailUids]),
+            ).slice(0, 4);
+            const authorSnaps = await Promise.all(
+              authorUids.map((uid) =>
+                db.collection('posts').where('authorId', '==', uid).limit(20).get(),
+              ),
+            );
+            const all = [...byIdDocs];
+            for (const s of authorSnaps) {
+              for (const d of s.docs) {
+                all.push({ id: d.id, data: d.data() as Record<string, unknown> });
+              }
+            }
+            return all;
+          },
+          isAllowedDoc: (raw) => String(raw.data.status || 'pending') === status,
+          rawToItem: mapRawPost,
+          enrichMatchedItems: enrichPosts,
+          toSearchFields: (p) => toPostSearchFields(p),
+        });
+        res.status(200).json({ posts: result.items, hasMore: false, searchMeta: result.searchMeta });
+        return;
+      }
+
+      let q = db
         .collection('posts')
         .where('status', '==', status)
         .orderBy('createdAt', dir)
@@ -3005,7 +3086,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
 
       const snap = await q.get();
       const hasMore = snap.docs.length > reqLimit;
-      const posts = snap.docs.slice(0, reqLimit).map((d) => ({ id: d.id, ...d.data() }));
+      const basePosts = snap.docs
+        .slice(0, reqLimit)
+        .map((d) => mapRawPost({ id: d.id, data: d.data() as Record<string, unknown> }));
+      const posts = await enrichPosts(basePosts);
       res.status(200).json({ posts, hasMore });
       return;
     }
@@ -3027,15 +3111,90 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       const url = new URL(req.url ?? '/', 'https://localhost');
       const rawStatus = url.searchParams.get('status') || 'pending';
       const status = rawStatus === 'approved' || rawStatus === 'rejected' ? rawStatus : 'pending';
+      const dir = normalizeSortOrder(url.searchParams.get('sort'), 'desc');
       const reqLimit = Math.min(25, Math.max(5, Number(url.searchParams.get('limit') || '8')));
       const beforeRaw = url.searchParams.get('before');
       const beforeTs = beforeRaw ? Number(beforeRaw) : null;
+      const qParam = (url.searchParams.get('q') || '').trim();
+      const deepBeforeRaw = url.searchParams.get('deepBefore');
+      const deepBeforeTs = deepBeforeRaw ? Number(deepBeforeRaw) : null;
 
       const db = getAdminDb();
+      const mapRawReel = (raw: RawDocItem): ReelRecord => ({
+        id: raw.id,
+        ...(raw.data as Omit<ReelRecord, 'id'>),
+      });
+      const enrichReels = async (items: ReelRecord[]): Promise<ReelRecord[]> => {
+        if (items.length === 0) return items;
+        const userMap = await fetchUserMetaMap(
+          db,
+          items.map((r) => String(r.submittedBy || r.createdBy || '')),
+        );
+        return items.map((r) => {
+          const subUid = String(r.submittedBy || r.createdBy || '');
+          const uMeta = userMap.get(subUid);
+          const isSuperAuthor = r.submittedByRole === 'superadmin';
+          return {
+            ...r,
+            submittedByEmail: isSuperAuthor ? '' : (r.submittedByEmail ?? uMeta?.email ?? ''),
+            submittedByVerifiedName: isSuperAuthor
+              ? ''
+              : (r.submittedByVerifiedName ?? uMeta?.verifiedName ?? ''),
+          };
+        });
+      };
+
+      if (qParam) {
+        const result = await runDeepAdminSearch<ReelRecord>({
+          db,
+          rawQuery: qParam,
+          sortDir: dir,
+          deepBefore: deepBeforeTs && Number.isFinite(deepBeforeTs) ? deepBeforeTs : null,
+          maxReturn: 25,
+          buildScanQuery: () =>
+            db.collection('reels').where('status', '==', status).orderBy('createdAt', dir),
+          fetchExactCandidates: async ({ candidates, resolvedEmailUids }) => {
+            const byIdDocs = await getDocsByIds(db, 'reels', candidates.ids);
+            const ytSnaps = await Promise.all(
+              candidates.youtubeIds.map((yt) =>
+                db.collection('reels').where('youtubeId', '==', yt).limit(5).get(),
+              ),
+            );
+            const authorUids = Array.from(
+              new Set([...candidates.uids, ...resolvedEmailUids]),
+            ).slice(0, 4);
+            const subSnaps = await Promise.all([
+              ...authorUids.map((uid) =>
+                db.collection('reels').where('submittedBy', '==', uid).limit(20).get(),
+              ),
+              ...authorUids.map((uid) =>
+                db.collection('reels').where('createdBy', '==', uid).limit(20).get(),
+              ),
+            ]);
+            const all = [...byIdDocs];
+            for (const s of [...ytSnaps, ...subSnaps]) {
+              for (const d of s.docs) {
+                all.push({ id: d.id, data: d.data() as Record<string, unknown> });
+              }
+            }
+            return all;
+          },
+          isAllowedDoc: (raw) => {
+            const st = raw.data.status ?? (raw.data.active === false ? 'rejected' : 'approved');
+            return st === status;
+          },
+          rawToItem: mapRawReel,
+          enrichMatchedItems: enrichReels,
+          toSearchFields: (r) => toReelSearchFields(r),
+        });
+        res.status(200).json({ reels: result.items, hasMore: false, searchMeta: result.searchMeta });
+        return;
+      }
+
       let q = db
         .collection('reels')
         .where('status', '==', status)
-        .orderBy('createdAt', 'desc')
+        .orderBy('createdAt', dir)
         .limit(reqLimit + 1);
       if (beforeTs && Number.isFinite(beforeTs)) {
         q = q.startAfter(beforeTs);
@@ -3043,45 +3202,96 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
 
       const snap = await q.get();
       const hasMore = snap.docs.length > reqLimit;
-      const sliced = snap.docs.slice(0, reqLimit);
+      const sliced = snap.docs
+        .slice(0, reqLimit)
+        .map((d) => mapRawReel({ id: d.id, data: d.data() as Record<string, unknown> }));
+      const reels = await enrichReels(sliced);
+      res.status(200).json({ reels, hasMore });
+      return;
+    }
 
-      // Enrich staff table with verified user metadata strictly behind 2FA without storing email on public reels docs
-      const uids = Array.from(
-        new Set(
-          sliced
-            .map((d) => String(d.data()?.submittedBy || d.data()?.createdBy || ''))
-            .filter(Boolean),
-        ),
-      );
-      const userMap = new Map<string, { email?: string; verifiedName?: string }>();
-      if (uids.length > 0) {
-        const userSnaps = await db.getAll(
-          ...uids.map((uid) => db.collection('users').doc(uid)),
-          { fieldMask: ['email', 'verifiedName'] },
-        );
-        for (const us of userSnaps) {
-          if (us.exists) {
-            const uData = us.data() as { email?: string; verifiedName?: string };
-            userMap.set(us.id, { email: uData.email, verifiedName: uData.verifiedName });
-          }
-        }
+    // GET /api/admin/reports/target?type=post|reel&id=<targetId>
+    if (method === 'GET' && route === '/admin/reports/target') {
+      const auth = await requireAdminWith2FA(req);
+      if (
+        auth.role !== 'superadmin' &&
+        !auth.permissions.canResolveReports &&
+        !auth.permissions.canModeratePosts &&
+        !auth.permissions.canModerateReels &&
+        !auth.permissions.canDeletePosts &&
+        !auth.permissions.canDeleteReels
+      ) {
+        throw new ApiError(403, 'FORBIDDEN_PERMISSION', 'Report inspection access is not enabled for your admin account.');
+      }
+      enforceRateLimit(auth.uid, 'admin_inspect_report_target', 60, 60_000);
+
+      const url = new URL(req.url ?? '/', 'https://localhost');
+      const targetType = url.searchParams.get('type');
+      const targetId = (url.searchParams.get('id') || '').trim();
+      if ((targetType !== 'post' && targetType !== 'reel') || !/^[A-Za-z0-9_-]{4,128}$/.test(targetId)) {
+        throw new ApiError(400, 'INVALID_TARGET', 'Invalid target type or ID.');
       }
 
-      const reels = sliced.map((d) => {
-        const rData = d.data() as Record<string, unknown>;
-        const subUid = String(rData.submittedBy || rData.createdBy || '');
-        const uMeta = userMap.get(subUid);
-        const isSuperAuthor = rData.submittedByRole === 'superadmin';
-        return {
-          id: d.id,
+      const db = getAdminDb();
+      if (targetType === 'post') {
+        const postRef = db.collection('posts').doc(targetId);
+        const [postSnap, commentsSnap] = await Promise.all([
+          postRef.get(),
+          postRef.collection('comments').orderBy('createdAt', 'desc').limit(25).get(),
+        ]);
+        if (!postSnap.exists) {
+          res.status(200).json({ exists: false, type: 'post', id: targetId });
+          return;
+        }
+        const postData = postSnap.data() as Record<string, unknown>;
+        const comments = commentsSnap.docs.map((c) => ({ id: c.id, ...c.data() }));
+        let authorMeta: { email?: string; verifiedName?: string } | undefined;
+        const postAuthorId = typeof postData.authorId === 'string' ? postData.authorId : '';
+        if (postData.authorRole !== 'superadmin' && postAuthorId) {
+          const us = await db.collection('users').doc(postAuthorId).get();
+          if (us.exists) {
+            const uData = us.data() as { email?: string; verifiedName?: string };
+            authorMeta = { email: uData.email, verifiedName: uData.verifiedName };
+          }
+        }
+        res.status(200).json({
+          exists: true,
+          type: 'post',
+          item: { id: postSnap.id, ...postData },
+          authorMeta,
+          comments,
+        });
+        return;
+      }
+
+      const reelSnap = await db.collection('reels').doc(targetId).get();
+      if (!reelSnap.exists) {
+        res.status(200).json({ exists: false, type: 'reel', id: targetId });
+        return;
+      }
+      const rData = reelSnap.data() as Record<string, unknown>;
+      const subUid = String(rData.submittedBy || rData.createdBy || '');
+      let submittedByEmail = '';
+      let submittedByVerifiedName = '';
+      const isSuperAuthor = rData.submittedByRole === 'superadmin';
+      if (!isSuperAuthor && subUid) {
+        const us = await db.collection('users').doc(subUid).get();
+        if (us.exists) {
+          const uData = us.data() as { email?: string; verifiedName?: string };
+          submittedByEmail = uData.email ?? '';
+          submittedByVerifiedName = uData.verifiedName ?? '';
+        }
+      }
+      res.status(200).json({
+        exists: true,
+        type: 'reel',
+        item: {
+          id: reelSnap.id,
           ...rData,
-          submittedByEmail: isSuperAuthor ? '' : (rData.submittedByEmail ?? uMeta?.email ?? ''),
-          submittedByVerifiedName: isSuperAuthor
-            ? ''
-            : (rData.submittedByVerifiedName ?? uMeta?.verifiedName ?? ''),
-        };
+          submittedByEmail,
+          submittedByVerifiedName,
+        },
       });
-      res.status(200).json({ reels, hasMore });
       return;
     }
 
@@ -3091,14 +3301,67 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       enforceRateLimit(auth.uid, 'admin_list_reports', 60, 60_000);
 
       const url = new URL(req.url ?? '/', 'https://localhost');
+      const dir = normalizeSortOrder(url.searchParams.get('sort'), 'desc');
       const reqLimit = Math.min(25, Math.max(5, Number(url.searchParams.get('limit') || '8')));
       const beforeRaw = url.searchParams.get('before');
       const beforeTs = beforeRaw ? Number(beforeRaw) : null;
+      const qParam = (url.searchParams.get('q') || '').trim();
+      const deepBeforeRaw = url.searchParams.get('deepBefore');
+      const deepBeforeTs = deepBeforeRaw ? Number(deepBeforeRaw) : null;
+      const db = getAdminDb();
 
-      let q = getAdminDb()
+      const mapRawReport = (raw: RawDocItem): ReportRecord => ({
+        id: raw.id,
+        ...(raw.data as Omit<ReportRecord, 'id'>),
+      });
+
+      if (qParam) {
+        const result = await runDeepAdminSearch<ReportRecord>({
+          db,
+          rawQuery: qParam,
+          sortDir: dir,
+          deepBefore: deepBeforeTs && Number.isFinite(deepBeforeTs) ? deepBeforeTs : null,
+          maxReturn: 25,
+          buildScanQuery: () =>
+            db.collection('reports').where('status', '==', 'open').orderBy('createdAt', dir),
+          fetchExactCandidates: async ({ candidates, resolvedEmailUids }) => {
+            const byIdDocs = await getDocsByIds(db, 'reports', candidates.ids);
+            const targetIds = Array.from(new Set([...candidates.ids, ...candidates.uids])).slice(0, 3);
+            const reporterUids = Array.from(
+              new Set([...candidates.uids, ...resolvedEmailUids]),
+            ).slice(0, 4);
+            const [targetSnaps, reporterSnaps] = await Promise.all([
+              Promise.all(
+                targetIds.map((tid) =>
+                  db.collection('reports').where('targetId', '==', tid).limit(15).get(),
+                ),
+              ),
+              Promise.all(
+                reporterUids.map((uid) =>
+                  db.collection('reports').where('reporterId', '==', uid).limit(15).get(),
+                ),
+              ),
+            ]);
+            const all = [...byIdDocs];
+            for (const s of [...targetSnaps, ...reporterSnaps]) {
+              for (const d of s.docs) {
+                all.push({ id: d.id, data: d.data() as Record<string, unknown> });
+              }
+            }
+            return all;
+          },
+          isAllowedDoc: (raw) => String(raw.data.status || 'open') === 'open',
+          rawToItem: mapRawReport,
+          toSearchFields: (r) => toReportSearchFields(r),
+        });
+        res.status(200).json({ reports: result.items, hasMore: false, searchMeta: result.searchMeta });
+        return;
+      }
+
+      let q = db
         .collection('reports')
         .where('status', '==', 'open')
-        .orderBy('createdAt', 'desc')
+        .orderBy('createdAt', dir)
         .limit(reqLimit + 1);
       if (beforeTs && Number.isFinite(beforeTs)) {
         q = q.startAfter(beforeTs);
@@ -3187,13 +3450,69 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       enforceRateLimit(auth.uid, 'admin_list_audit', 40, 60_000);
 
       const url = new URL(req.url ?? '/', 'https://localhost');
+      const dir = normalizeSortOrder(url.searchParams.get('sort'), 'desc');
       const reqLimit = Math.min(25, Math.max(5, Number(url.searchParams.get('limit') || '8')));
       const beforeRaw = url.searchParams.get('before');
       const beforeTs = beforeRaw ? Number(beforeRaw) : null;
+      const qParam = (url.searchParams.get('q') || '').trim();
+      const deepBeforeRaw = url.searchParams.get('deepBefore');
+      const deepBeforeTs = deepBeforeRaw ? Number(deepBeforeRaw) : null;
+      const db = getAdminDb();
 
-      let q = getAdminDb()
+      const mapRawAudit = (raw: RawDocItem): AuditLogRecord => ({
+        id: raw.id,
+        ...(raw.data as Omit<AuditLogRecord, 'id'>),
+      });
+
+      if (qParam) {
+        const result = await runDeepAdminSearch<AuditLogRecord>({
+          db,
+          rawQuery: qParam,
+          sortDir: dir,
+          deepBefore: deepBeforeTs && Number.isFinite(deepBeforeTs) ? deepBeforeTs : null,
+          maxReturn: 25,
+          buildScanQuery: () => db.collection('auditLog').orderBy('createdAt', dir),
+          fetchExactCandidates: async ({ candidates, resolvedEmailUids }) => {
+            const byIdDocs = await getDocsByIds(db, 'auditLog', candidates.ids);
+            const actorUids = Array.from(
+              new Set([...candidates.uids, ...resolvedEmailUids]),
+            ).slice(0, 4);
+            const targetIds = Array.from(new Set([...candidates.ids, ...candidates.uids])).slice(0, 3);
+            const [actorSnaps, targetSnaps, emailSnaps] = await Promise.all([
+              Promise.all(
+                actorUids.map((uid) =>
+                  db.collection('auditLog').where('actorId', '==', uid).limit(15).get(),
+                ),
+              ),
+              Promise.all(
+                targetIds.map((tid) =>
+                  db.collection('auditLog').where('targetId', '==', tid).limit(15).get(),
+                ),
+              ),
+              Promise.all(
+                candidates.emails.map((email) =>
+                  db.collection('auditLog').where('actorEmail', '==', email).limit(15).get(),
+                ),
+              ),
+            ]);
+            const all = [...byIdDocs];
+            for (const s of [...actorSnaps, ...targetSnaps, ...emailSnaps]) {
+              for (const d of s.docs) {
+                all.push({ id: d.id, data: d.data() as Record<string, unknown> });
+              }
+            }
+            return all;
+          },
+          rawToItem: mapRawAudit,
+          toSearchFields: (a) => toAuditSearchFields(a),
+        });
+        res.status(200).json({ audit: result.items, hasMore: false, searchMeta: result.searchMeta });
+        return;
+      }
+
+      let q = db
         .collection('auditLog')
-        .orderBy('createdAt', 'desc')
+        .orderBy('createdAt', dir)
         .limit(reqLimit + 1);
       if (beforeTs && Number.isFinite(beforeTs)) {
         q = q.startAfter(beforeTs);
@@ -3398,12 +3717,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       enforceRateLimit(auth.uid, 'admin_history', 30, 60_000);
 
       const url = new URL(req.url ?? '/', 'https://localhost');
+      const dir = normalizeSortOrder(url.searchParams.get('sort'), 'desc');
       const reqLimit = Math.min(20, Math.max(5, Number(url.searchParams.get('limit') || '8')));
       const beforeRaw = url.searchParams.get('before');
       const beforeTs = beforeRaw ? Number(beforeRaw) : null;
 
       const db = getAdminDb();
-      let q = db.collection('adminHistory').orderBy('createdAt', 'desc').limit(reqLimit + 1);
+      let q = db.collection('adminHistory').orderBy('createdAt', dir).limit(reqLimit + 1);
       if (beforeTs && Number.isFinite(beforeTs)) {
         q = q.startAfter(beforeTs);
       }
@@ -3429,7 +3749,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       if (!beforeTs && items.length < reqLimit) {
         const auditSnap = await db
           .collection('auditLog')
-          .orderBy('createdAt', 'desc')
+          .orderBy('createdAt', dir)
           .limit(35)
           .get()
           .catch(() => null);
@@ -3477,7 +3797,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
             .filter((x): x is NonNullable<typeof x> => x !== null);
 
           items = [...items, ...legacyItems]
-            .sort((a, b) => b.createdAt - a.createdAt)
+            .sort((a, b) => (dir === 'asc' ? a.createdAt - b.createdAt : b.createdAt - a.createdAt))
             .slice(0, reqLimit);
         }
       }
@@ -3492,13 +3812,60 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       enforceRateLimit(auth.uid, 'list_users', 40, 60_000);
 
       const url = new URL(req.url ?? '/', 'https://localhost');
+      const dir = normalizeSortOrder(url.searchParams.get('sort'), 'desc');
       const reqLimit = Math.min(20, Math.max(5, Number(url.searchParams.get('limit') || '8')));
       const beforeRaw = url.searchParams.get('before');
       const beforeTs = beforeRaw ? Number(beforeRaw) : null;
+      const qParam = (url.searchParams.get('q') || '').trim();
+      const deepBeforeRaw = url.searchParams.get('deepBefore');
+      const deepBeforeTs = deepBeforeRaw ? Number(deepBeforeRaw) : null;
+      const db = getAdminDb();
 
-      let q = getAdminDb()
+      type UserSearchItem = UserProfile & { id: string };
+      const mapRawUser = (raw: RawDocItem): UserSearchItem => ({
+        id: raw.id,
+        uid: raw.id,
+        ...(raw.data as Omit<UserProfile, 'uid'>),
+      });
+
+      if (qParam) {
+        const result = await runDeepAdminSearch<UserSearchItem>({
+          db,
+          rawQuery: qParam,
+          sortDir: dir,
+          deepBefore: deepBeforeTs && Number.isFinite(deepBeforeTs) ? deepBeforeTs : null,
+          maxReturn: 25,
+          buildScanQuery: () => db.collection('users').orderBy('createdAt', dir),
+          fetchExactCandidates: async ({ candidates }) => {
+            const byIdDocs = await getDocsByIds(db, 'users', [...candidates.uids, ...candidates.ids]);
+            const emailSnaps = await Promise.all(
+              candidates.emails.map((email) =>
+                db.collection('users').where('email', '==', email).limit(5).get(),
+              ),
+            );
+            const all = [...byIdDocs];
+            for (const s of emailSnaps) {
+              for (const d of s.docs) {
+                all.push({ id: d.id, data: d.data() as Record<string, unknown> });
+              }
+            }
+            return all;
+          },
+          rawToItem: mapRawUser,
+          toSearchFields: (u) => toUserSearchFields(u),
+        });
+        const cleanUsers = result.items.map((item) => {
+          const copy = { ...item } as Record<string, unknown>;
+          delete copy.id;
+          return copy as unknown as UserProfile;
+        });
+        res.status(200).json({ users: cleanUsers, hasMore: false, searchMeta: result.searchMeta });
+        return;
+      }
+
+      let q = db
         .collection('users')
-        .orderBy('createdAt', 'desc')
+        .orderBy('createdAt', dir)
         .limit(reqLimit + 1);
       if (beforeTs && Number.isFinite(beforeTs)) {
         q = q.startAfter(beforeTs);

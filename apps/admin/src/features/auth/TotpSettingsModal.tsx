@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Button, Chip, IconButton } from '@/design/components';
+import '@/app/admin.css';
 import { adminApi, clearAdmin2faToken } from '@/lib/api';
 import { useDialog } from '@/overlays';
 import { OtpCodeInput } from './OtpCodeInput';
@@ -58,47 +59,58 @@ export function TotpSettingsModal({ open, onClose }: TotpSettingsModalProps) {
   };
 
   return (
-    <div className="dlg-backdrop" role="dialog" aria-modal="true" aria-label="Google Authenticator 2FA Status">
-      <div className="dlg-panel" style={{ maxWidth: '460px', gap: '12px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-          <h3 className="dlg-title">Google Authenticator 2FA</h3>
+    <div
+      className="adm-modal-backdrop"
+      style={{ zIndex: 920 }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Google Authenticator 2FA Status"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="adm-modal-card" style={{ maxWidth: '460px' }}>
+        <div className="adm-modal-header">
+          <h3 style={{ fontSize: '16px' }}>Google Authenticator 2FA</h3>
           <IconButton icon="close" label="Close" onClick={onClose} />
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-          <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-dim)' }}>{user.email}</span>
-          <Chip tone="emerald">Compulsory · Active</Chip>
-        </div>
+        <div className="adm-modal-body" style={{ gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+            <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-dim)' }}>{user.email}</span>
+            <Chip tone="emerald">Compulsory · Active</Chip>
+          </div>
 
-        <p style={{ fontSize: '13px', color: 'var(--text-dim)', lineHeight: 1.5 }}>
-          Google Authenticator 2-Step Verification is mandatory for all staff accounts and enforced by the backend on
-          every privileged request.
-        </p>
-
-        <form onSubmit={(e) => void handleResetOwn2fa(e)} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          <p style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--ink)' }}>
-            Rotate Authenticator key &amp; generate new backup codes
+          <p style={{ fontSize: '13px', color: 'var(--text-dim)', lineHeight: 1.5 }}>
+            Google Authenticator 2-Step Verification is mandatory for all staff accounts and enforced by the backend on
+            every privileged request.
           </p>
-          <OtpCodeInput
-            value={code}
-            onChange={(next) => {
-              setCode(next);
-              if (error) setError(null);
-            }}
-            disabled={busy}
-            hasError={Boolean(error)}
-            shakeKey={shakeKey}
-            autoFocus={false}
-          />
-          {error ? (
-            <p className="adm-auth-alert" role="alert">
-              {error}
+
+          <form onSubmit={(e) => void handleResetOwn2fa(e)} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <p style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--ink)' }}>
+              Rotate Authenticator key &amp; generate new backup codes
             </p>
-          ) : null}
-          <Button type="submit" variant="danger" fullWidth loading={busy} disabled={code.length < 6}>
-            Rotate Key &amp; Re-enroll
-          </Button>
-        </form>
+            <OtpCodeInput
+              value={code}
+              onChange={(next) => {
+                setCode(next);
+                if (error) setError(null);
+              }}
+              disabled={busy}
+              hasError={Boolean(error)}
+              shakeKey={shakeKey}
+              autoFocus={false}
+            />
+            {error ? (
+              <p className="adm-auth-alert" role="alert">
+                {error}
+              </p>
+            ) : null}
+            <Button type="submit" variant="danger" fullWidth loading={busy} disabled={code.length < 6}>
+              Rotate Key &amp; Re-enroll
+            </Button>
+          </form>
+        </div>
       </div>
     </div>
   );

@@ -5,6 +5,8 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 -keep @com.getcapacitor.annotation.CapacitorPlugin class * { *; }
+-keep class com.muslimtube.app.** { *; }
+-keepattributes Signature,InnerClasses,EnclosingMethod
 
 # Capacitor Firebase Authentication & Google Credential Manager
 -keep class io.capawesome.capacitorjs.plugins.firebase.authentication.** { *; }

@@ -2,13 +2,29 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   REJECT_REASONS,
   formatRelativeTime,
+  matchesSearchFields,
+  parseUniversalSearchQuery,
   resolveParagraphDir,
+  toPostSearchFields,
+  type AdminSortOrder,
   type AppPublicConfig,
   type PostRecord,
   type PostStatus,
+  type SearchMeta,
 } from '@muslimtube/shared';
-import { AuthorBadgeName, Avatar, Button, Chip, Icon, Input, Skeleton } from '@/design/components';
+import {
+  AuthorBadgeName,
+  Avatar,
+  Button,
+  Chip,
+  CopyCodeChip,
+  Icon,
+  Skeleton,
+  UniversalSearchBar,
+  type QuickFilterOption,
+} from '@/design/components';
 import { useAdminAuth } from '@/features/auth/adminAuthContext';
+import { useAdminDeepSearch } from '@/features/shared/useAdminDeepSearch';
 import { getCachedSection, invalidateAdminCache, setCachedSection } from '@/lib/adminCache';
 import { adminApi } from '@/lib/api';
 import { mockPosts } from '@/lib/devPreview';
@@ -17,6 +33,13 @@ import { useDialog } from '@/overlays';
 import { StaffPostUploadSheet } from './StaffPostUploadSheet';
 
 const PAGE_SIZE = 8;
+
+const POST_QUICK_FILTERS: QuickFilterOption[] = [
+  { label: 'Photo', token: 'type:photo' },
+  { label: 'Text', token: 'type:text' },
+  { label: 'Pinned', token: 'status:pinned' },
+  { label: 'Superadmin', token: 'type:superadmin' },
+];
 
 export default function PostsSection() {
   const { user } = useAdminAuth();
@@ -29,12 +52,12 @@ export default function PostsSection() {
   const canPin = user?.role === 'superadmin' || perms?.canManagePopups;
 
   const [statusFilter, setStatusFilter] = useState<PostStatus>('pending');
+  const [sortOrder, setSortOrder] = useState<AdminSortOrder>('asc');
   const [pinnedPostIds, setPinnedPostIds] = useState<string[]>([]);
   const [posts, setPosts] = useState<PostRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
-  const [search, setSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [focusedIndex, setFocusedIndex] = useState(0);
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -43,6 +66,38 @@ export default function PostsSection() {
   const lastCreatedAtRef = useRef<number | null>(null);
   const loadingMoreRef = useRef(false);
   const sentinelRef = useRef<HTMLDivElement>(null);
+
+  const fetchDeepPosts = useCallback(
+    async ({
+      q,
+      deepBefore,
+      sortOrder: dir,
+    }: {
+      q: string;
+      deepBefore?: number;
+      sortOrder: AdminSortOrder;
+    }) => {
+      const beforeParam = deepBefore !== undefined ? `&deepBefore=${encodeURIComponent(String(deepBefore))}` : '';
+      const res = await adminApi<{ posts: PostRecord[]; searchMeta?: SearchMeta }>(
+        `/api/admin/posts?status=${encodeURIComponent(statusFilter)}&sort=${dir}&q=${encodeURIComponent(q)}${beforeParam}`,
+      );
+      return { items: res.posts ?? [], searchMeta: res.searchMeta };
+    },
+    [statusFilter],
+  );
+
+  const deepSearch = useAdminDeepSearch<PostRecord>({
+    fetchPage: fetchDeepPosts,
+    getKey: (p) => p.id,
+    sortOrder,
+    devPreview,
+    onError: (err) => {
+      void alert({
+        title: 'Search failed',
+        message: err instanceof Error ? err.message : 'Could not search posts.',
+      });
+    },
+  });
 
   const loadPosts = useCallback(
     async (reset = true) => {
@@ -55,16 +110,19 @@ export default function PostsSection() {
         return;
       }
 
+      const cacheKey = `posts:${statusFilter}:${sortOrder}`;
       if (reset) {
-        const cached = getCachedSection<{ posts: PostRecord[]; hasMore: boolean }>(
-          `posts:${statusFilter}`,
-        );
+        const cached = getCachedSection<{ posts: PostRecord[]; hasMore: boolean }>(cacheKey);
         if (cached) {
           setPosts(cached.posts);
           setHasMore(cached.hasMore);
+          lastCreatedAtRef.current =
+            cached.posts.length > 0 ? cached.posts[cached.posts.length - 1].createdAt ?? null : null;
           setLoading(false);
           return;
         }
+        lastCreatedAtRef.current = null;
+        setLoading(true);
       }
 
       if (!reset && loadingMoreRef.current) return;
@@ -77,7 +135,7 @@ export default function PostsSection() {
         setErrorMsg(null);
         const cursor = !reset && lastCreatedAtRef.current !== null ? `&before=${lastCreatedAtRef.current}` : '';
         const res = await adminApi<{ posts: PostRecord[]; hasMore: boolean }>(
-          `/api/admin/posts?status=${encodeURIComponent(statusFilter)}&limit=${PAGE_SIZE}${cursor}`,
+          `/api/admin/posts?status=${encodeURIComponent(statusFilter)}&sort=${sortOrder}&limit=${PAGE_SIZE}${cursor}`,
         );
         const rows = res.posts ?? [];
         if (rows.length > 0) {
@@ -91,7 +149,7 @@ export default function PostsSection() {
           const next = reset
             ? rows
             : [...prev, ...rows.filter((r) => !prev.some((p) => p.id === r.id))];
-          setCachedSection(`posts:${statusFilter}`, { posts: next, hasMore: moreAvail });
+          setCachedSection(cacheKey, { posts: next, hasMore: moreAvail });
           return next;
         });
       } catch (err) {
@@ -105,7 +163,7 @@ export default function PostsSection() {
         setLoadingMore(false);
       }
     },
-    [devPreview, statusFilter],
+    [devPreview, sortOrder, statusFilter],
   );
 
   useEffect(() => {
@@ -184,6 +242,7 @@ export default function PostsSection() {
   const moderateSingle = useCallback(
     async (post: PostRecord, decision: 'approved' | 'rejected', reason?: string) => {
       setPosts((prev) => prev.filter((p) => p.id !== post.id));
+      deepSearch.removeServerItem(post.id);
       try {
         await adminApi(`/api/posts/${encodeURIComponent(post.id)}/moderate`, {
           method: 'POST',
@@ -202,7 +261,7 @@ export default function PostsSection() {
         });
       }
     },
-    [alert, toast],
+    [alert, deepSearch, toast],
   );
 
   const handleRejectPrompt = useCallback(
@@ -232,6 +291,7 @@ export default function PostsSection() {
       await adminApi(`/api/posts/${encodeURIComponent(post.id)}`, { method: 'DELETE' });
       invalidateAdminCache('posts:');
       setPosts((prev) => prev.filter((p) => p.id !== post.id));
+      deepSearch.removeServerItem(post.id);
       toast({ message: 'Post deleted', tone: 'success' });
     } catch (err) {
       await alert({
@@ -241,17 +301,20 @@ export default function PostsSection() {
     }
   };
 
+  const activeSourcePosts = deepSearch.serverItems ?? posts;
+
   const filteredPosts = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return posts;
-    return posts.filter(
-      (p) =>
-        p.authorName.toLowerCase().includes(q) ||
-        p.caption.toLowerCase().includes(q) ||
-        (p.textContent ?? '').toLowerCase().includes(q) ||
-        p.id.toLowerCase().includes(q),
+    const parsed = parseUniversalSearchQuery(deepSearch.searchText);
+    const list = activeSourcePosts.filter((p) =>
+      matchesSearchFields(
+        parsed,
+        toPostSearchFields(p, { isPinned: pinnedPostIds.includes(p.id) }),
+      ),
     );
-  }, [posts, search]);
+    return [...list].sort((a, b) =>
+      sortOrder === 'asc' ? a.createdAt - b.createdAt : b.createdAt - a.createdAt,
+    );
+  }, [activeSourcePosts, deepSearch.searchText, pinnedPostIds, sortOrder]);
 
   // Keyboard shortcuts in pending queue: A approve, R reject, ArrowUp / ArrowDown
   useEffect(() => {
@@ -318,6 +381,7 @@ export default function PostsSection() {
       const idSet = new Set(ids);
       invalidateAdminCache('posts:');
       setPosts((prev) => prev.filter((p) => !idSet.has(p.id)));
+      ids.forEach((id) => deepSearch.removeServerItem(id));
       setSelectedIds(new Set());
       toast({
         message:
@@ -411,6 +475,8 @@ export default function PostsSection() {
                   setLoading(true);
                   setSelectedIds(new Set());
                   setFocusedIndex(0);
+                  deepSearch.resetDeepSearch();
+                  setSortOrder(status === 'pending' ? 'asc' : 'desc');
                   setStatusFilter(status);
                 }}
               >
@@ -418,15 +484,31 @@ export default function PostsSection() {
               </button>
             ))}
           </div>
-
-          <div style={{ width: '260px', maxWidth: '100%' }}>
-            <Input
-              placeholder="Search author or caption"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
         </div>
+
+        <UniversalSearchBar
+          value={deepSearch.searchText}
+          onChange={deepSearch.setSearchText}
+          sortOrder={sortOrder}
+          onSortOrderChange={(nextDir) => {
+            setSortOrder(nextDir);
+            if (deepSearch.activeServerQuery) {
+              void deepSearch.triggerDeepSearch(deepSearch.activeServerQuery, nextDir);
+            }
+          }}
+          placeholder="Search UID, post ID, author email, name, caption, text, or uid: id: email: after:"
+          localCount={filteredPosts.length}
+          loadedCount={activeSourcePosts.length}
+          quickFilters={POST_QUICK_FILTERS}
+          supportsDeepSearch={!devPreview}
+          searching={deepSearch.searching}
+          digging={deepSearch.digging}
+          activeServerQuery={deepSearch.activeServerQuery}
+          searchMeta={deepSearch.searchMeta}
+          onDeepSearch={() => void deepSearch.triggerDeepSearch()}
+          onDigDeeper={() => void deepSearch.triggerDigDeeper()}
+          onClearSearch={deepSearch.resetDeepSearch}
+        />
 
         {showSelectionTools && filteredPosts.length > 0 ? (
           <div
@@ -606,6 +688,21 @@ export default function PostsSection() {
                         {post.status}
                       </Chip>
                       {post.postType === 'text' ? <Chip>Text post</Chip> : null}
+                      {post.authorEmail ? (
+                        <span style={{ fontSize: '11.5px', color: 'var(--emerald-deep)', fontWeight: 600 }}>
+                          {post.authorEmail}
+                        </span>
+                      ) : null}
+                      <CopyCodeChip
+                        label="UID"
+                        value={post.authorId}
+                        onCopied={(lbl) => toast({ message: `${lbl} copied`, tone: 'info' })}
+                      />
+                      <CopyCodeChip
+                        label="ID"
+                        value={post.id}
+                        onCopied={(lbl) => toast({ message: `${lbl} copied`, tone: 'info' })}
+                      />
                     </div>
                     {post.postType === 'text' ? (
                       <div
@@ -711,7 +808,7 @@ export default function PostsSection() {
           </div>
         )}
 
-        {hasMore ? (
+        {hasMore && !deepSearch.serverItems ? (
           <div ref={sentinelRef} style={{ paddingBlock: '8px', display: 'flex', justifyContent: 'center' }}>
             <Button variant="secondary" size="sm" loading={loadingMore} onClick={() => void loadPosts(false)}>
               Load next {PAGE_SIZE} posts
