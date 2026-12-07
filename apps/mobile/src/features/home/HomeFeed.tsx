@@ -30,7 +30,7 @@ import { Avatar, Button, Icon, Skeleton } from '@/design/components';
 import { useAuth } from '@/features/auth/authContext';
 import { useUploads } from '@/features/upload/uploadContext';
 import { apiRequest } from '@/lib/api';
-import { useAppPublicConfig } from '@/lib/appConfig';
+import { fetchAppPublicConfig, useAppPublicConfig } from '@/lib/appConfig';
 import { getHiddenPostIds, hidePostLocal, isPostSaved, toggleSavedPost } from '@/lib/contentPrefs';
 import { getMockFeedPosts, removeMockPost } from '@/lib/devPreview';
 import { trackCost } from '@/lib/perfCostTracker';
@@ -262,7 +262,10 @@ export default function HomeFeed({
         return;
       }
 
-      if (isPull) setRefreshing(true);
+      if (isPull) {
+        setRefreshing(true);
+        void fetchAppPublicConfig(true).catch(() => {});
+      }
 
       try {
         const db = getFirebaseDb();

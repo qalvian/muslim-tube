@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 import {
+  appConfigPatchSchema,
   buildCloudinaryDeliveryUrl,
   buildShareOgImageUrl,
   captionSchema,
@@ -23,6 +24,7 @@ import {
   totpVerifySchema,
 } from '../.cache/test-dist/shared.mjs';
 import { getServerEnv, resetServerEnvCache } from '../.cache/test-dist/env.mjs';
+import { applyCors } from '../.cache/test-dist/http.mjs';
 import { normalizeStrictEmail } from '../.cache/test-dist/roles.mjs';
 import { matchRoutePolicy, ROUTE_POLICIES } from '../.cache/test-dist/routePolicy.mjs';
 import {
@@ -353,4 +355,82 @@ test('Universal search parser preserves exact lookup casing and matches UIDs, Yo
   };
   assert.equal(matchesSearchFields(reelQuery, toReelSearchFields(matchingReel, { isPinned: true })), true);
   assert.equal(matchesSearchFields(reelQuery, toReelSearchFields(matchingReel, { isPinned: false })), false);
+});
+
+test('CORS allows Capacitor native WebView origins in production while blocking untrusted origins and validates new broadcast fields', () => {
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevVercelEnv = process.env.VERCEL_ENV;
+  const prevOrigins = process.env.ALLOWED_ORIGINS;
+  const prevPublic = process.env.PUBLIC_BASE_URL;
+  try {
+    process.env.NODE_ENV = 'production';
+    process.env.VERCEL_ENV = 'production';
+    process.env.ALLOWED_ORIGINS = 'https://qalvian-muslim-tube.vercel.app,http://localhost:5173';
+    process.env.PUBLIC_BASE_URL = 'https://qalvian-muslim-tube.vercel.app';
+
+    const mockOriginCheck = (origin, method = 'OPTIONS') => {
+      let statusCode = 200;
+      const headers = {};
+      const res = {
+        setHeader(k, v) {
+          headers[k.toLowerCase()] = v;
+        },
+        status(code) {
+          statusCode = code;
+          return this;
+        },
+        json() {
+          return this;
+        },
+        end() {
+          return this;
+        },
+      };
+      const allowed = applyCors({ method, headers: { origin } }, res);
+      return { allowed, statusCode, headers };
+    };
+
+    assert.equal(mockOriginCheck('https://localhost').statusCode, 204);
+    assert.equal(mockOriginCheck('capacitor://localhost').statusCode, 204);
+    assert.equal(mockOriginCheck('https://qalvian-muslim-tube.vercel.app', 'POST').allowed, true);
+    assert.equal(mockOriginCheck('http://localhost:5173').statusCode, 403);
+    assert.equal(mockOriginCheck('https://evil.example').statusCode, 403);
+  } finally {
+    process.env.NODE_ENV = prevNodeEnv;
+    process.env.VERCEL_ENV = prevVercelEnv;
+    process.env.ALLOWED_ORIGINS = prevOrigins;
+    process.env.PUBLIC_BASE_URL = prevPublic;
+  }
+
+  const parsedPatch = appConfigPatchSchema.parse({
+    section: 'fullScreenShowcase',
+    fullScreenShowcase: {
+      enabled: true,
+      campaignId: 'launch-v2',
+      showEveryOpen: true,
+      allowSkip: true,
+      finishLabel: 'Enter MuslimTube',
+      slides: [
+        {
+          id: 's1',
+          title: 'Welcome',
+          subtitle: 'Updated experience',
+          badge: 'New',
+          theme: 'madinah_emerald',
+          font: 'geometric',
+          artwork: 'crescent_stars',
+          pattern: 'mihrab_arch',
+          buttonStyle: 'gold_foil',
+          layout: 'mihrab_arch',
+          highlights: ['Faster Reels', 'Verified Posts'],
+          sparkle: true,
+          actionLabel: '',
+          actionUrl: '',
+        },
+      ],
+    },
+  });
+  assert.equal(parsedPatch.section, 'fullScreenShowcase');
+  assert.equal(parsedPatch.fullScreenShowcase.slides[0].theme, 'madinah_emerald');
+  assert.equal(parsedPatch.fullScreenShowcase.slides[0].artwork, 'crescent_stars');
 });

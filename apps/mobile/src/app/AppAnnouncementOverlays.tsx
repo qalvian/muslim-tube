@@ -6,15 +6,37 @@ import {
   PROMO_SLIDE_DESIGNS,
   TOP_BANNER_DESIGNS,
   findPreset,
+  getBroadcastButtonAppearance,
   getBroadcastFontFamily,
+  getBroadcastPatternBackground,
   isSafeHttpUrl,
   type AppFullScreenShowcaseConfig,
   type AppPromoSlide,
 } from '@muslimtube/shared';
 import logoUrl from '@/assets/muslimtube.png';
+import { BroadcastArtwork } from '@/components/BroadcastArtwork';
 import { Button, Icon } from '@/design/components';
 import { useAuth } from '@/features/auth/authContext';
 import { fetchAppPublicConfig, useAppPublicConfig } from '@/lib/appConfig';
+
+const LIGHT_SURFACE_KEYS = new Set([
+  'andalus_ivory',
+  'celestial_silver',
+  'amber_sand',
+  'diamond_sky',
+  'pearl',
+  'emerald_calm',
+  'clean_minimal',
+  'amber_alert',
+  'strict_blank',
+  'clean',
+  'warm_cream',
+  'sky_update',
+]);
+
+function isLightPreset(key?: string | null): boolean {
+  return Boolean(key && LIGHT_SURFACE_KEYS.has(key));
+}
 
 const POPUP_DISMISS_PREFIX = 'mt_popup_dismissed_';
 const SHOWCASE_DISMISS_PREFIX = 'mt_fs_showcase_seen_';
@@ -96,6 +118,13 @@ export function PromoSlidesCarousel({ slides }: { slides: AppPromoSlide[] }) {
           const preset = findPreset(PROMO_SLIDE_DESIGNS, slide.theme);
           const fontFamily = getBroadcastFontFamily(slide.font);
           const showSparkle = slide.sparkle ?? preset.defaultSparkle;
+          const patternStyle = getBroadcastPatternBackground(
+            slide.pattern ?? 'radial_halo',
+            isLightPreset(slide.theme),
+          );
+          const btnLook = getBroadcastButtonAppearance(slide.buttonStyle, preset);
+          const effectiveArtwork = slide.artwork ?? 'none';
+
           return (
             <div
               key={slide.id}
@@ -107,31 +136,75 @@ export function PromoSlidesCarousel({ slides }: { slides: AppPromoSlide[] }) {
                 fontFamily,
               }}
             >
+              {patternStyle.backgroundImage ? (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    pointerEvents: 'none',
+                    ...patternStyle,
+                  }}
+                />
+              ) : null}
               <SparkleLayer active={showSparkle} />
-              <div style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                {slide.badge ? (
-                  <span
+              <div
+                style={{
+                  position: 'relative',
+                  zIndex: 1,
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1, minWidth: 0 }}>
+                  {slide.badge ? (
+                    <span
+                      style={{
+                        alignSelf: 'flex-start',
+                        fontSize: '11px',
+                        fontWeight: 800,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.04em',
+                        padding: '3px 9px',
+                        borderRadius: '999px',
+                        background: preset.badgeBg,
+                        color: preset.badgeText,
+                      }}
+                    >
+                      {slide.badge}
+                    </span>
+                  ) : null}
+                  <h2 style={{ fontSize: '17px', fontWeight: 800, color: preset.textColor, lineHeight: 1.3 }}>
+                    {slide.title}
+                  </h2>
+                  <p style={{ fontSize: '13.5px', color: preset.subTextColor, lineHeight: 1.48 }}>
+                    {slide.subtitle}
+                  </p>
+                </div>
+
+                {effectiveArtwork !== 'none' ? (
+                  <div
                     style={{
-                      alignSelf: 'flex-start',
-                      fontSize: '11px',
-                      fontWeight: 800,
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.04em',
-                      padding: '3px 9px',
-                      borderRadius: '999px',
+                      width: 56,
+                      height: 56,
+                      borderRadius: '18px',
                       background: preset.badgeBg,
-                      color: preset.badgeText,
+                      border: `1px solid ${preset.badgeBg}`,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
                     }}
                   >
-                    {slide.badge}
-                  </span>
+                    <BroadcastArtwork
+                      artwork={effectiveArtwork}
+                      size={40}
+                      color={preset.badgeText}
+                    />
+                  </div>
                 ) : null}
-                <h2 style={{ fontSize: '17px', fontWeight: 800, color: preset.textColor, lineHeight: 1.3 }}>
-                  {slide.title}
-                </h2>
-                <p style={{ fontSize: '13.5px', color: preset.subTextColor, lineHeight: 1.48 }}>
-                  {slide.subtitle}
-                </p>
               </div>
               {slide.actionLabel && slide.actionUrl && isSafeHttpUrl(slide.actionUrl) ? (
                 <a
@@ -142,10 +215,12 @@ export function PromoSlidesCarousel({ slides }: { slides: AppPromoSlide[] }) {
                     position: 'relative',
                     zIndex: 1,
                     alignSelf: 'flex-start',
-                    padding: '6px 13px',
-                    borderRadius: '999px',
-                    background: preset.buttonBg,
-                    color: preset.buttonText,
+                    padding: '7px 14px',
+                    borderRadius: btnLook.borderRadius,
+                    background: btnLook.background,
+                    color: btnLook.color,
+                    border: btnLook.border,
+                    boxShadow: btnLook.boxShadow,
                     fontSize: '12.5px',
                     fontWeight: 800,
                     textDecoration: 'none',
@@ -196,6 +271,11 @@ function FullScreenShowcaseModal({
   const preset = findPreset(PROMO_SLIDE_DESIGNS, currentSlide.theme);
   const fontFamily = getBroadcastFontFamily(currentSlide.font);
   const showSparkle = currentSlide.sparkle ?? preset.defaultSparkle;
+  const activePattern = getBroadcastPatternBackground(
+    currentSlide.pattern ?? 'mihrab_arch',
+    isLightPreset(currentSlide.theme),
+  );
+  const activeBtnLook = getBroadcastButtonAppearance(currentSlide.buttonStyle, preset);
   const isLast = safeIdx === slides.length - 1;
 
   const goTo = (nextIdx: number) => {
@@ -222,12 +302,24 @@ function FullScreenShowcaseModal({
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
-        transition: 'background 300ms ease',
+        transition: 'background 320ms ease',
+        overflow: 'hidden',
       }}
     >
+      {activePattern.backgroundImage ? (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            pointerEvents: 'none',
+            ...activePattern,
+          }}
+        />
+      ) : null}
       <SparkleLayer active={showSparkle} />
 
-      {/* Top skip & progress header */}
+      {/* Top header with brand, slide counter & Skip */}
       <div
         style={{
           position: 'relative',
@@ -240,42 +332,69 @@ function FullScreenShowcaseModal({
           gap: '12px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '5px 11px 5px 6px',
+            borderRadius: '999px',
+            background: preset.badgeBg,
+            border: preset.border,
+          }}
+        >
           <img
             src={logoUrl}
             alt="MuslimTube"
-            width={28}
-            height={28}
+            width={24}
+            height={24}
             style={{
-              width: '28px',
-              height: '28px',
+              width: '24px',
+              height: '24px',
               borderRadius: '999px',
               background: '#ffffff',
-              padding: '3px',
+              padding: '2px',
               objectFit: 'contain',
             }}
           />
-          <span style={{ fontSize: '14px', fontWeight: 800, color: preset.textColor }}>
+          <span style={{ fontSize: '13px', fontWeight: 800, color: preset.textColor }}>
             MuslimTube
           </span>
         </div>
 
-        {showcase.allowSkip !== false ? (
-          <button
-            type="button"
-            onClick={onDone}
-            style={{
-              padding: '6px 13px',
-              borderRadius: '999px',
-              background: preset.badgeBg,
-              color: preset.badgeText,
-              fontSize: '12.5px',
-              fontWeight: 700,
-            }}
-          >
-            Skip
-          </button>
-        ) : null}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          {slides.length > 1 ? (
+            <span
+              style={{
+                padding: '5px 10px',
+                borderRadius: '999px',
+                fontSize: '11.5px',
+                fontWeight: 700,
+                background: preset.badgeBg,
+                color: preset.badgeText,
+              }}
+            >
+              {safeIdx + 1} / {slides.length}
+            </span>
+          ) : null}
+          {showcase.allowSkip !== false ? (
+            <button
+              type="button"
+              onClick={onDone}
+              style={{
+                padding: '6px 14px',
+                borderRadius: '999px',
+                background: preset.badgeBg,
+                color: preset.badgeText,
+                border: preset.border,
+                fontSize: '12.5px',
+                fontWeight: 700,
+              }}
+            >
+              Skip
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {/* Swipeable full-screen slide track */}
@@ -304,6 +423,43 @@ function FullScreenShowcaseModal({
         {slides.map((slide) => {
           const sPreset = findPreset(PROMO_SLIDE_DESIGNS, slide.theme);
           const sFont = getBroadcastFontFamily(slide.font);
+          const sArtwork = slide.artwork ?? 'crescent_stars';
+          const sLayout = slide.layout ?? 'centered_hero';
+          const sBtnLook = getBroadcastButtonAppearance(slide.buttonStyle, sPreset);
+          const highlights = Array.isArray(slide.highlights) ? slide.highlights.filter(Boolean) : [];
+
+          const cardWrapperStyle =
+            sLayout === 'glass_card'
+              ? {
+                  width: '100%',
+                  maxWidth: '370px',
+                  padding: '28px 22px',
+                  borderRadius: '28px',
+                  background: isLightPreset(slide.theme)
+                    ? 'rgba(255, 255, 255, 0.72)'
+                    : 'rgba(255, 255, 255, 0.08)',
+                  backdropFilter: 'blur(16px)',
+                  WebkitBackdropFilter: 'blur(16px)',
+                  border: sPreset.border,
+                  boxShadow: '0 24px 60px rgba(0, 0, 0, 0.22)',
+                }
+              : sLayout === 'mihrab_arch'
+                ? {
+                    width: '100%',
+                    maxWidth: '370px',
+                    padding: '32px 22px 26px',
+                    borderRadius: '185px 185px 28px 28px',
+                    background: isLightPreset(slide.theme)
+                      ? 'rgba(255, 255, 255, 0.58)'
+                      : 'rgba(255, 255, 255, 0.06)',
+                    border: sPreset.border,
+                    boxShadow: '0 22px 54px rgba(0, 0, 0, 0.18)',
+                  }
+                : {
+                    width: '100%',
+                    maxWidth: '380px',
+                  };
+
           return (
             <div
               key={slide.id}
@@ -316,74 +472,137 @@ function FullScreenShowcaseModal({
                 flexDirection: 'column',
                 justifyContent: 'center',
                 alignItems: 'center',
-                textAlign: 'center',
-                padding: '28px 26px',
-                gap: '16px',
+                padding: '18px 22px',
                 fontFamily: sFont,
               }}
             >
-              {slide.badge ? (
-                <span
-                  style={{
-                    padding: '5px 14px',
-                    borderRadius: '999px',
-                    fontSize: '12px',
-                    fontWeight: 800,
-                    letterSpacing: '0.04em',
-                    textTransform: 'uppercase',
-                    background: sPreset.badgeBg,
-                    color: sPreset.badgeText,
-                  }}
-                >
-                  {slide.badge}
-                </span>
-              ) : null}
-
-              <h1
+              <div
                 style={{
-                  fontSize: '28px',
-                  fontWeight: 800,
-                  lineHeight: 1.2,
-                  color: sPreset.textColor,
-                  maxWidth: '360px',
-                  margin: 0,
+                  ...cardWrapperStyle,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  textAlign: 'center',
+                  gap: '14px',
                 }}
               >
-                {slide.title}
-              </h1>
+                {sArtwork !== 'none' ? (
+                  <div
+                    style={{
+                      width: 112,
+                      height: 112,
+                      borderRadius: sLayout === 'mihrab_arch' ? '56px 56px 26px 26px' : '34px',
+                      background: sPreset.badgeBg,
+                      border: sPreset.border,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      boxShadow: '0 16px 38px rgba(0, 0, 0, 0.16)',
+                      marginBottom: '4px',
+                    }}
+                  >
+                    <BroadcastArtwork
+                      artwork={sArtwork}
+                      size={74}
+                      color={sPreset.badgeText}
+                    />
+                  </div>
+                ) : null}
 
-              <p
-                style={{
-                  fontSize: '15.5px',
-                  lineHeight: 1.6,
-                  color: sPreset.subTextColor,
-                  maxWidth: '340px',
-                  whiteSpace: 'pre-line',
-                  margin: 0,
-                }}
-              >
-                {slide.subtitle}
-              </p>
+                {slide.badge ? (
+                  <span
+                    style={{
+                      padding: '5px 14px',
+                      borderRadius: '999px',
+                      fontSize: '11.5px',
+                      fontWeight: 800,
+                      letterSpacing: '0.06em',
+                      textTransform: 'uppercase',
+                      background: sPreset.badgeBg,
+                      color: sPreset.badgeText,
+                      border: sPreset.border,
+                    }}
+                  >
+                    {slide.badge}
+                  </span>
+                ) : null}
 
-              {slide.actionLabel && slide.actionUrl && isSafeHttpUrl(slide.actionUrl) ? (
-                <a
-                  href={slide.actionUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <h1
                   style={{
-                    marginTop: '6px',
-                    padding: '9px 18px',
-                    borderRadius: '999px',
-                    background: sPreset.badgeBg,
-                    color: sPreset.badgeText,
-                    fontSize: '13.5px',
+                    fontSize: '27px',
                     fontWeight: 800,
-                    textDecoration: 'none',
+                    lineHeight: 1.2,
+                    color: sPreset.textColor,
+                    margin: 0,
+                    letterSpacing: '-0.02em',
                   }}
                 >
-                  {slide.actionLabel} ↗
-                </a>
-              ) : null}
+                  {slide.title}
+                </h1>
+
+                <p
+                  style={{
+                    fontSize: '15px',
+                    lineHeight: 1.62,
+                    color: sPreset.subTextColor,
+                    whiteSpace: 'pre-line',
+                    margin: 0,
+                  }}
+                >
+                  {slide.subtitle}
+                </p>
+
+                {highlights.length > 0 ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      justifyContent: 'center',
+                      gap: '7px',
+                      marginTop: '2px',
+                    }}
+                  >
+                    {highlights.map((item, hIdx) => (
+                      <span
+                        key={hIdx}
+                        style={{
+                          padding: '5px 12px',
+                          borderRadius: '999px',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          background: sPreset.badgeBg,
+                          color: sPreset.textColor,
+                          border: sPreset.border,
+                        }}
+                      >
+                        ✓ {item}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+
+                {slide.actionLabel && slide.actionUrl && isSafeHttpUrl(slide.actionUrl) ? (
+                  <a
+                    href={slide.actionUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      marginTop: '6px',
+                      padding: '10px 20px',
+                      borderRadius: sBtnLook.borderRadius,
+                      background: sBtnLook.background,
+                      color: sBtnLook.color,
+                      border: sBtnLook.border,
+                      boxShadow: sBtnLook.boxShadow,
+                      fontSize: '13.5px',
+                      fontWeight: 800,
+                      textDecoration: 'none',
+                    }}
+                  >
+                    {slide.actionLabel} ↗
+                  </a>
+                ) : null}
+              </div>
             </div>
           );
         })}
@@ -411,10 +630,10 @@ function FullScreenShowcaseModal({
                 aria-label={`Go to slide ${idx + 1}`}
                 onClick={() => goTo(idx)}
                 style={{
-                  width: idx === safeIdx ? '24px' : '8px',
+                  width: idx === safeIdx ? '26px' : '8px',
                   height: '8px',
                   borderRadius: '999px',
-                  background: idx === safeIdx ? preset.buttonBg : preset.badgeBg,
+                  background: idx === safeIdx ? preset.badgeText : preset.badgeBg,
                   transition: 'width 200ms ease',
                 }}
               />
@@ -429,11 +648,12 @@ function FullScreenShowcaseModal({
               onClick={() => goTo(safeIdx - 1)}
               style={{
                 flex: '0 0 auto',
-                minWidth: '84px',
+                minWidth: '88px',
                 minHeight: '48px',
-                borderRadius: '14px',
+                borderRadius: activeBtnLook.borderRadius,
                 background: preset.badgeBg,
-                color: preset.badgeText,
+                color: preset.textColor,
+                border: preset.border,
                 fontSize: '14px',
                 fontWeight: 700,
               }}
@@ -450,12 +670,13 @@ function FullScreenShowcaseModal({
             style={{
               flex: 1,
               minHeight: '48px',
-              borderRadius: '14px',
-              background: preset.buttonBg,
-              color: preset.buttonText,
+              borderRadius: activeBtnLook.borderRadius,
+              background: activeBtnLook.background,
+              color: activeBtnLook.color,
+              border: activeBtnLook.border,
+              boxShadow: activeBtnLook.boxShadow,
               fontSize: '15px',
               fontWeight: 800,
-              boxShadow: '0 8px 24px rgba(0, 0, 0, 0.2)',
             }}
           >
             {isLast ? showcase.finishLabel || 'Enter MuslimTube' : 'Next →'}
@@ -474,6 +695,7 @@ export function AppAnnouncementOverlays() {
   const [dismissedPopupId, setDismissedPopupId] = useState<string | null>(null);
   const [dismissedCampaignId, setDismissedCampaignId] = useState<string | null>(null);
   const [checkingMaintenance, setCheckingMaintenance] = useState(false);
+  const [staffPreviewLock, setStaffPreviewLock] = useState(false);
 
   if (!config) return null;
 
@@ -488,13 +710,19 @@ export function AppAnnouncementOverlays() {
         ? 'midnight_stars'
         : 'emerald_calm');
 
-  // 1) Full-screen maintenance / app lock (immediate real-time)
-  if (config.maintenance.enabled && !isStaff) {
+  // 1) Full-screen maintenance / app lock (immediate for users; staff can also click Preview)
+  if (config.maintenance.enabled && (!isStaff || staffPreviewLock)) {
     const maintPreset = findPreset(MAINTENANCE_DESIGNS, resolvedMaintKey);
     const maintFont = getBroadcastFontFamily(config.maintenance.font);
     const showSparkle = config.maintenance.sparkle ?? maintPreset.defaultSparkle;
     const isStrictNoButtons =
       resolvedMaintKey === 'strict_blank' || config.maintenance.mode === 'strict_blank';
+    const maintPattern = getBroadcastPatternBackground(
+      config.maintenance.pattern ?? 'radial_halo',
+      isLightPreset(resolvedMaintKey),
+    );
+    const maintBtnLook = getBroadcastButtonAppearance(config.maintenance.buttonStyle, maintPreset);
+    const maintArtwork = config.maintenance.artwork ?? 'none';
 
     if (isStrictNoButtons) {
       return createPortal(
@@ -515,8 +743,14 @@ export function AppAnnouncementOverlays() {
             textAlign: 'center',
           }}
         >
+          {maintPattern.backgroundImage ? (
+            <div aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', ...maintPattern }} />
+          ) : null}
           <SparkleLayer active={showSparkle} />
-          <div style={{ position: 'relative', zIndex: 1, maxWidth: '380px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div style={{ position: 'relative', zIndex: 1, maxWidth: '380px', display: 'flex', flexDirection: 'column', gap: '14px', alignItems: 'center' }}>
+            {maintArtwork !== 'none' ? (
+              <BroadcastArtwork artwork={maintArtwork} size={74} color={maintPreset.badgeText} />
+            ) : null}
             {config.maintenance.title ? (
               <h1 style={{ fontSize: '22px', fontWeight: 800, color: maintPreset.textColor, margin: 0 }}>
                 {config.maintenance.title}
@@ -529,6 +763,23 @@ export function AppAnnouncementOverlays() {
               <p style={{ fontSize: '13.5px', fontWeight: 700, color: '#0d9468', margin: 0 }}>
                 {config.maintenance.etaText}
               </p>
+            ) : null}
+            {staffPreviewLock ? (
+              <button
+                type="button"
+                onClick={() => setStaffPreviewLock(false)}
+                style={{
+                  marginTop: '8px',
+                  padding: '8px 16px',
+                  borderRadius: '999px',
+                  background: '#0f172a',
+                  color: '#ffffff',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                }}
+              >
+                Exit Staff Preview
+              </button>
             ) : null}
           </div>
         </div>,
@@ -557,6 +808,9 @@ export function AppAnnouncementOverlays() {
           padding: '24px',
         }}
       >
+        {maintPattern.backgroundImage ? (
+          <div aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', ...maintPattern }} />
+        ) : null}
         <SparkleLayer active={showSparkle} />
         <section
           style={{
@@ -579,9 +833,9 @@ export function AppAnnouncementOverlays() {
         >
           <div
             style={{
-              width: '56px',
-              height: '56px',
-              borderRadius: '16px',
+              width: maintArtwork !== 'none' ? '72px' : '56px',
+              height: maintArtwork !== 'none' ? '72px' : '56px',
+              borderRadius: '22px',
               background: maintPreset.badgeBg,
               color: maintPreset.badgeText,
               display: 'flex',
@@ -589,7 +843,11 @@ export function AppAnnouncementOverlays() {
               justifyContent: 'center',
             }}
           >
-            <MaintenanceGlyph icon={config.maintenance.icon} />
+            {maintArtwork !== 'none' ? (
+              <BroadcastArtwork artwork={maintArtwork} size={48} color={maintPreset.badgeText} />
+            ) : (
+              <MaintenanceGlyph icon={config.maintenance.icon} />
+            )}
           </div>
 
           <span
@@ -639,14 +897,32 @@ export function AppAnnouncementOverlays() {
                 marginTop: '4px',
                 width: '100%',
                 minHeight: '46px',
-                borderRadius: '14px',
-                background: maintPreset.buttonBg,
-                color: maintPreset.buttonText,
+                borderRadius: maintBtnLook.borderRadius,
+                background: maintBtnLook.background,
+                color: maintBtnLook.color,
+                border: maintBtnLook.border,
+                boxShadow: maintBtnLook.boxShadow,
                 fontSize: '14.5px',
                 fontWeight: 800,
               }}
             >
               {checkingMaintenance ? 'Checking…' : config.maintenance.buttonLabel || 'Check again'}
+            </button>
+          ) : null}
+          {staffPreviewLock ? (
+            <button
+              type="button"
+              onClick={() => setStaffPreviewLock(false)}
+              style={{
+                padding: '7px 14px',
+                borderRadius: '999px',
+                background: maintPreset.badgeBg,
+                color: maintPreset.badgeText,
+                fontSize: '12px',
+                fontWeight: 700,
+              }}
+            >
+              Exit Staff Preview
             </button>
           ) : null}
         </section>
@@ -676,6 +952,12 @@ export function AppAnnouncementOverlays() {
   const bannerPreset = findPreset(TOP_BANNER_DESIGNS, bannerPresetKey);
   const bannerFont = getBroadcastFontFamily(config.topBanner.font);
   const bannerSparkle = config.topBanner.sparkle ?? bannerPreset.defaultSparkle;
+  const bannerPattern = getBroadcastPatternBackground(
+    config.topBanner.pattern ?? 'none',
+    isLightPreset(bannerPresetKey),
+  );
+  const bannerBtnLook = getBroadcastButtonAppearance(config.topBanner.buttonStyle, bannerPreset);
+  const bannerArtwork = config.topBanner.artwork ?? 'none';
   const showBanner =
     config.topBanner.enabled &&
     config.topBanner.text &&
@@ -693,6 +975,12 @@ export function AppAnnouncementOverlays() {
   const popupPreset = findPreset(POPUP_DESIGNS, popupPresetKey);
   const popupFont = getBroadcastFontFamily(popup.font);
   const popupSparkle = popup.sparkle ?? popupPreset.defaultSparkle;
+  const popupPattern = getBroadcastPatternBackground(
+    popup.pattern ?? 'radial_halo',
+    isLightPreset(popupPresetKey),
+  );
+  const popupBtnLook = getBroadcastButtonAppearance(popup.buttonStyle, popupPreset);
+  const popupArtwork = popup.artwork ?? 'none';
   const showPopup =
     !showFullScreenShowcase &&
     popup.enabled &&
@@ -721,11 +1009,25 @@ export function AppAnnouncementOverlays() {
       ) : null}
 
       {config.maintenance.enabled && isStaff ? (
-        <div className="mt-top-banner-wrap" style={{ pointerEvents: 'none' }}>
+        <div className="mt-top-banner-wrap">
           <div className="mt-top-banner mt-top-banner--warning">
-            <span style={{ fontSize: '12.5px', fontWeight: 700 }}>
+            <span style={{ fontSize: '12.5px', fontWeight: 700, flex: 1 }}>
               Maintenance lock active for users (Staff view bypassed)
             </span>
+            <button
+              type="button"
+              onClick={() => setStaffPreviewLock(true)}
+              style={{
+                padding: '4px 10px',
+                borderRadius: '999px',
+                background: '#ffffff',
+                color: '#78350f',
+                fontSize: '11.5px',
+                fontWeight: 800,
+              }}
+            >
+              Preview Lock
+            </button>
           </div>
         </div>
       ) : showBanner && !showFullScreenShowcase ? (
@@ -741,6 +1043,9 @@ export function AppAnnouncementOverlays() {
               fontFamily: bannerFont,
             }}
           >
+            {bannerPattern.backgroundImage ? (
+              <div aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', ...bannerPattern }} />
+            ) : null}
             <SparkleLayer active={bannerSparkle} />
             <div
               style={{
@@ -753,6 +1058,22 @@ export function AppAnnouncementOverlays() {
                 minWidth: 0,
               }}
             >
+              {bannerArtwork !== 'none' ? (
+                <div
+                  style={{
+                    width: 30,
+                    height: 30,
+                    borderRadius: '10px',
+                    background: bannerPreset.badgeBg,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <BroadcastArtwork artwork={bannerArtwork} size={22} color={bannerPreset.badgeText} />
+                </div>
+              ) : null}
               {config.topBanner.badgeLabel ? (
                 <span
                   style={{
@@ -781,9 +1102,10 @@ export function AppAnnouncementOverlays() {
                   rel="noopener noreferrer"
                   style={{
                     padding: '5px 12px',
-                    borderRadius: '999px',
-                    background: bannerPreset.buttonBg,
-                    color: bannerPreset.buttonText,
+                    borderRadius: bannerBtnLook.borderRadius,
+                    background: bannerBtnLook.background,
+                    color: bannerBtnLook.color,
+                    border: bannerBtnLook.border,
                     fontSize: '12px',
                     fontWeight: 800,
                     textDecoration: 'none',
@@ -838,7 +1160,7 @@ export function AppAnnouncementOverlays() {
                 }
               }}
             >
-              <section
+                <section
                 style={{
                   position: 'relative',
                   overflow: 'hidden',
@@ -856,7 +1178,30 @@ export function AppAnnouncementOverlays() {
                   fontFamily: popupFont,
                 }}
               >
+                {popupPattern.backgroundImage ? (
+                  <div aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', ...popupPattern }} />
+                ) : null}
                 <SparkleLayer active={popupSparkle} />
+
+                {popupArtwork !== 'none' ? (
+                  <div
+                    style={{
+                      position: 'relative',
+                      zIndex: 1,
+                      alignSelf: 'center',
+                      width: 72,
+                      height: 72,
+                      borderRadius: '24px',
+                      background: popupPreset.badgeBg,
+                      border: popupPreset.border,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <BroadcastArtwork artwork={popupArtwork} size={48} color={popupPreset.badgeText} />
+                  </div>
+                ) : null}
 
                 <span
                   style={{
@@ -918,9 +1263,11 @@ export function AppAnnouncementOverlays() {
                       style={{
                         width: '100%',
                         minHeight: '46px',
-                        borderRadius: '13px',
-                        background: popupPreset.buttonBg,
-                        color: popupPreset.buttonText,
+                        borderRadius: popupBtnLook.borderRadius,
+                        background: popupBtnLook.background,
+                        color: popupBtnLook.color,
+                        border: popupBtnLook.border,
+                        boxShadow: popupBtnLook.boxShadow,
                         fontSize: '14.5px',
                         fontWeight: 800,
                       }}

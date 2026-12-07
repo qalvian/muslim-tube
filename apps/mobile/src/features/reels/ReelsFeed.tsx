@@ -19,7 +19,7 @@ import { REPORT_REASONS, type ReelRecord } from '@muslimtube/shared';
 import { Button, Icon } from '@/design/components';
 import { useAuth } from '@/features/auth/authContext';
 import { apiRequest } from '@/lib/api';
-import { useAppPublicConfig } from '@/lib/appConfig';
+import { fetchAppPublicConfig, useAppPublicConfig } from '@/lib/appConfig';
 import { clearHiddenReels, isReelSaved, toggleSavedReel } from '@/lib/contentPrefs';
 import { MOCK_REELS } from '@/lib/devPreview';
 import { isDevPreviewEnabled, validateEnv } from '@/lib/env';
@@ -378,9 +378,9 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
     };
   }, []);
 
-  // Prefetch next page when 4 items from the end + preload next 2 poster thumbnails
+  // Prefetch next page when 6 items from the end + preload next 5 poster thumbnails
   useEffect(() => {
-    if (hasMore && reels.length > 0 && activeSlot >= reels.length - 4) {
+    if (hasMore && reels.length > 0 && activeSlot >= reels.length - 6) {
       const id = window.setTimeout(() => void loadPage(false), 0);
       return () => window.clearTimeout(id);
     }
@@ -388,8 +388,14 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
   }, [activeSlot, reels.length, hasMore, loadPage]);
 
   useEffect(() => {
+    if (isTabActive) {
+      void fetchAppPublicConfig(false).catch(() => {});
+    }
+  }, [isTabActive]);
+
+  useEffect(() => {
     if (visibleReels.length === 0) return;
-    const aheadCount = perfTier === 'low' ? 1 : perfTier === 'mid' ? 3 : 4;
+    const aheadCount = perfTier === 'low' ? 3 : 5;
     for (let offset = 1; offset <= aheadCount; offset++) {
       const nextItem = visibleReels[(activeSlot + offset) % visibleReels.length];
       if (!nextItem) continue;
@@ -629,22 +635,25 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
       </AnimatePresence>
 
       {slots.map((slot, slotIdx) => {
-        const forwardWindow = perfTier === 'low' ? Math.max(1, mountWindow) : perfTier === 'mid' ? 2 : 3;
-        const backWindow = perfTier === 'low' ? 0 : 1;
+        const prewarmDepth = perfTier === 'low' ? 3 : 5;
+        const forwardWindow = perfTier === 'low' ? Math.max(3, mountWindow) : 5;
+        const backWindow = perfTier === 'low' ? 1 : 2;
         const isLastRealNearWrap = hasRingClone && activeSlot >= visibleReels.length - 1 && slotIdx === 0;
-        const keepTopWarm = perfTier !== 'low' && activeSlot <= 3 && slotIdx <= 2;
+        const keepTopWarm = activeSlot <= 4 && slotIdx < prewarmDepth;
         const inWindow =
           keepTopWarm ||
+          (!isTabActive && slotIdx < prewarmDepth) ||
           (slotIdx >= activeSlot - backWindow && slotIdx <= activeSlot + forwardWindow) ||
           (mountWindow > 0 && isLastRealNearWrap);
         const isActive = isTabActive && appForeground && slotIdx === activeSlot;
-        const prewarmDepth = perfTier === 'low' ? 1 : perfTier === 'mid' ? 2 : 3;
         const preloadNext =
           appForeground &&
           !isActive &&
           (isTabActive
             ? (slotIdx > activeSlot && slotIdx <= activeSlot + prewarmDepth) || keepTopWarm
-            : perfTier !== 'low' && slotIdx < prewarmDepth);
+            : slotIdx < prewarmDepth);
+        const preloadDistance = isTabActive ? Math.max(0, slotIdx - activeSlot) : slotIdx;
+        const preloadDelayMs = preloadNext ? Math.min(4, preloadDistance) * 180 : 0;
         // Loop current reel unless it's the final real reel in a ring (so finishing advances 1 slot to ring clone)
         const loopCurrent = !(hasRingClone && slotIdx === visibleReels.length - 1);
 
@@ -657,6 +666,7 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
             shouldMountPlayer={inWindow}
             isActive={isActive}
             preload={preloadNext}
+            preloadDelayMs={preloadDelayMs}
             muted={false}
             loopSingle={loopCurrent}
             surfaceMode={surfaceMode}

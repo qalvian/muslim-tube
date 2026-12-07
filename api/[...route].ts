@@ -138,7 +138,7 @@ function invalidateStaffBadgesCache() {
   staffBadgesCache = null;
 }
 
-const PUBLIC_FEED_CACHE_TTL_MS = 20_000;
+const PUBLIC_FEED_CACHE_TTL_MS = 5_000;
 let publicFeedCache: {
   payload: { posts: Array<Record<string, unknown>>; hasMore: boolean; nextCursor: number | null };
   expiresAt: number;
@@ -148,7 +148,7 @@ function invalidatePublicFeedCache() {
   publicFeedCache = null;
 }
 
-const PUBLIC_REELS_CACHE_TTL_MS = 20_000;
+const PUBLIC_REELS_CACHE_TTL_MS = 5_000;
 let publicReelsCache: {
   payload: { reels: Array<Record<string, unknown>>; hasMore: boolean; nextCursor: number | null };
   expiresAt: number;
@@ -158,7 +158,7 @@ function invalidatePublicReelsCache() {
   publicReelsCache = null;
 }
 
-const APP_CONFIG_CACHE_TTL_MS = 60_000;
+const APP_CONFIG_CACHE_TTL_MS = 2_000;
 let appConfigCache: { config: AppPublicConfig; expiresAt: number } | null = null;
 
 async function saveAppConfigEverywhere(nextConfig: AppPublicConfig): Promise<void> {
@@ -192,9 +192,9 @@ function normalizePinArrays(
   return out.slice(0, 15);
 }
 
-async function getCachedAppConfig(): Promise<AppPublicConfig> {
+async function getCachedAppConfig(bypassCache = false): Promise<AppPublicConfig> {
   const now = Date.now();
-  if (appConfigCache && appConfigCache.expiresAt > now) {
+  if (!bypassCache && appConfigCache && appConfigCache.expiresAt > now) {
     return appConfigCache.config;
   }
 
@@ -669,11 +669,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       return;
     }
 
-    // GET /api/app-config (cached in warm server memory + Vercel CDN + ETag — near-zero Firestore reads)
+    // GET /api/app-config (short 2s edge TTL + ETag, or ?fresh=1 to bypass caches completely)
     if (method === 'GET' && route === '/app-config') {
-      enforceRateLimit(clientIp, 'app_config_ip', 120, 60_000);
-      const config = await getCachedAppConfig();
-      sendJsonWithEtag(req, res, config, 'public, max-age=15, s-maxage=30, stale-while-revalidate=120');
+      enforceRateLimit(clientIp, 'app_config_ip', 180, 60_000);
+      const url = new URL(req.url ?? '/', 'https://localhost');
+      const fresh = url.searchParams.get('fresh') === '1';
+      const config = await getCachedAppConfig(fresh);
+      sendJsonWithEtag(
+        req,
+        res,
+        config,
+        fresh ? 'no-store' : 'public, max-age=0, s-maxage=2, must-revalidate',
+      );
       return;
     }
 
@@ -686,7 +693,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
           req,
           res,
           publicFeedCache.payload,
-          'public, max-age=10, s-maxage=25, stale-while-revalidate=90',
+          'public, max-age=0, s-maxage=5, stale-while-revalidate=15',
         );
         return;
       }
@@ -711,7 +718,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         req,
         res,
         payload,
-        'public, max-age=10, s-maxage=25, stale-while-revalidate=90',
+        'public, max-age=0, s-maxage=5, stale-while-revalidate=15',
       );
       return;
     }
@@ -725,7 +732,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
           req,
           res,
           publicReelsCache.payload,
-          'public, max-age=10, s-maxage=25, stale-while-revalidate=90',
+          'public, max-age=0, s-maxage=5, stale-while-revalidate=15',
         );
         return;
       }
@@ -799,7 +806,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         req,
         res,
         payload,
-        'public, max-age=10, s-maxage=25, stale-while-revalidate=90',
+        'public, max-age=0, s-maxage=5, stale-while-revalidate=15',
       );
       return;
     }
@@ -3089,7 +3096,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       const basePosts = snap.docs
         .slice(0, reqLimit)
         .map((d) => mapRawPost({ id: d.id, data: d.data() as Record<string, unknown> }));
-      const posts = await enrichPosts(basePosts);
+      const skipEnrich = url.searchParams.get('minimal') === '1';
+      const posts = skipEnrich ? basePosts : await enrichPosts(basePosts);
       res.status(200).json({ posts, hasMore });
       return;
     }
@@ -3205,7 +3213,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       const sliced = snap.docs
         .slice(0, reqLimit)
         .map((d) => mapRawReel({ id: d.id, data: d.data() as Record<string, unknown> }));
-      const reels = await enrichReels(sliced);
+      const skipEnrich = url.searchParams.get('minimal') === '1';
+      const reels = skipEnrich ? sliced : await enrichReels(sliced);
       res.status(200).json({ reels, hasMore });
       return;
     }
@@ -3572,7 +3581,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       enforceRateLimit(auth.uid, 'update_app_config', 40, 60_000);
 
       const patch = parseBody(req, appConfigPatchSchema);
-      const current = await getCachedAppConfig();
+      const current = await getCachedAppConfig(true);
       const now = Date.now();
       let nextConfig: AppPublicConfig = { ...current, updatedAt: now };
 
@@ -3630,7 +3639,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       enforceRateLimit(auth.uid, 'pin_content', 30, 60_000);
 
       const body = parseBody(req, pinContentSchema);
-      const current = await getCachedAppConfig();
+      const current = await getCachedAppConfig(true);
       const existingList =
         body.targetType === 'post'
           ? [...(current.pinnedPostIds ?? (current.pinnedPostId ? [current.pinnedPostId] : []))]

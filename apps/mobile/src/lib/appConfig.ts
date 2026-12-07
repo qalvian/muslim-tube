@@ -5,8 +5,8 @@ import { DEFAULT_APP_PUBLIC_CONFIG, type AppPublicConfig } from '@muslimtube/sha
 import { isDevPreviewEnabled, validateEnv } from './env';
 import { trackCost } from './perfCostTracker';
 
-const APP_CONFIG_TTL_MS = 45_000;
-const APP_CONFIG_POLL_MS = 60_000;
+const APP_CONFIG_TTL_MS = 3_000;
+const APP_CONFIG_POLL_MS = 20_000;
 const APP_CONFIG_SESSION_KEY = 'mt_app_config_cache_v2';
 
 let cachedConfig: AppPublicConfig | null = null;
@@ -66,7 +66,10 @@ export async function fetchAppPublicConfig(force = false): Promise<AppPublicConf
     headers['If-None-Match'] = cachedEtag;
   }
 
-  inFlightConfig = fetch(`${env.apiBaseUrl}/api/app-config`, { headers })
+  inFlightConfig = fetch(`${env.apiBaseUrl}/api/app-config`, {
+    headers,
+    cache: force ? 'no-store' : 'default',
+  })
     .then(async (res) => {
       trackCost('api_request', 'app-config');
       if (res.status === 304 && cachedConfig) {
@@ -98,7 +101,7 @@ function ensureConfigPoller() {
   pollerStarted = true;
 
   const onResumeOrFocus = () => {
-    void fetchAppPublicConfig(false).catch(() => {});
+    void fetchAppPublicConfig(true).catch(() => {});
   };
 
   window.addEventListener('focus', onResumeOrFocus);
@@ -122,9 +125,7 @@ function ensureConfigPoller() {
     }
   }, APP_CONFIG_POLL_MS);
 
-  if (!cachedConfig) {
-    void fetchAppPublicConfig(false).catch(() => {});
-  }
+  void fetchAppPublicConfig(true).catch(() => {});
 
   stopPoller = () => {
     window.removeEventListener('focus', onResumeOrFocus);

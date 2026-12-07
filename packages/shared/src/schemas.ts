@@ -476,6 +476,39 @@ const broadcastFontSchema = z
   .optional()
   .default('modern');
 
+const broadcastArtworkSchema = z
+  .enum([
+    'none',
+    'crescent_stars',
+    'mosque_dome',
+    'lantern_glow',
+    'islamic_star',
+    'sparkles_burst',
+    'book_noor',
+    'megaphone_wave',
+    'rocket_launch',
+    'shield_lock',
+    'hourglass',
+    'gift_ribbon',
+  ])
+  .optional()
+  .default('none');
+
+const broadcastPatternSchema = z
+  .enum(['none', 'islamic_lattice', 'mihrab_arch', 'radial_halo', 'dot_matrix', 'horizon_waves'])
+  .optional()
+  .default('none');
+
+const broadcastButtonStyleSchema = z
+  .enum(['pill', 'rounded', 'glass_outline', 'gold_foil'])
+  .optional()
+  .default('pill');
+
+const fullScreenLayoutSchema = z
+  .enum(['centered_hero', 'glass_card', 'mihrab_arch'])
+  .optional()
+  .default('centered_hero');
+
 const maintenanceConfigSchema = z.object({
   enabled: z.boolean(),
   mode: z.enum(['card', 'strict_blank', 'dark_notice']).optional().default('card'),
@@ -485,6 +518,9 @@ const maintenanceConfigSchema = z.object({
     .default('emerald_calm'),
   font: broadcastFontSchema,
   icon: z.enum(['wrench', 'sparkles', 'crescent', 'shield', 'clock']).optional().default('wrench'),
+  artwork: broadcastArtworkSchema,
+  pattern: broadcastPatternSchema,
+  buttonStyle: broadcastButtonStyleSchema,
   showButton: z.boolean().optional().default(true),
   buttonLabel: z.string().trim().max(40).optional().default('Check again'),
   sparkle: z.boolean().optional().default(false),
@@ -502,6 +538,9 @@ const topBannerConfigSchema = z.object({
     .optional()
     .default('navy'),
   font: broadcastFontSchema,
+  artwork: broadcastArtworkSchema,
+  pattern: broadcastPatternSchema,
+  buttonStyle: broadcastButtonStyleSchema,
   sparkle: z.boolean().optional().default(false),
   badgeLabel: z.string().trim().max(24).optional().default(''),
   actionLabel: z.string().trim().max(40).optional().default(''),
@@ -526,6 +565,9 @@ const popupModalConfigSchema = z.object({
     .optional()
     .default('clean'),
   font: broadcastFontSchema,
+  artwork: broadcastArtworkSchema,
+  pattern: broadcastPatternSchema,
+  buttonStyle: broadcastButtonStyleSchema,
   badgeLabel: z.string().trim().max(32).optional().default(''),
   sparkle: z.boolean().optional().default(false),
   title: z.string().trim().max(120),
@@ -542,6 +584,16 @@ const promoSlideItemSchema = z.object({
   subtitle: z.string().trim().min(1).max(280),
   badge: z.string().trim().max(30).optional().default(''),
   theme: z.enum([
+    'madinah_emerald',
+    'kaaba_obsidian',
+    'fajr_dawn',
+    'andalus_ivory',
+    'sapphire_moon',
+    'oasis_teal',
+    'oud_burgundy',
+    'celestial_silver',
+    'amber_sand',
+    'diamond_sky',
     'emerald',
     'navy',
     'gold',
@@ -554,6 +606,11 @@ const promoSlideItemSchema = z.object({
     'festive_sparkle',
   ]),
   font: broadcastFontSchema,
+  artwork: broadcastArtworkSchema,
+  pattern: broadcastPatternSchema,
+  buttonStyle: broadcastButtonStyleSchema,
+  layout: fullScreenLayoutSchema,
+  highlights: z.array(z.string().trim().min(1).max(48)).max(3).optional().default([]),
   sparkle: z.boolean().optional().default(false),
   actionLabel: z.string().trim().max(40).optional().default(''),
   actionUrl: safeOptionalUrl,

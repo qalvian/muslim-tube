@@ -1,17 +1,27 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
+  BROADCAST_ARTWORK_OPTIONS,
+  BROADCAST_BUTTON_STYLE_OPTIONS,
   BROADCAST_FONT_OPTIONS,
+  BROADCAST_PATTERN_OPTIONS,
   DEFAULT_APP_PUBLIC_CONFIG,
+  FULLSCREEN_LAYOUT_OPTIONS,
   MAINTENANCE_DESIGNS,
   POPUP_DESIGNS,
   PROMO_SLIDE_DESIGNS,
   TOP_BANNER_DESIGNS,
   findPreset,
+  getBroadcastButtonAppearance,
   getBroadcastFontFamily,
+  getBroadcastPatternBackground,
   type AppFullScreenShowcaseConfig,
   type AppPromoSlide,
   type AppPublicConfig,
+  type BroadcastArtworkKey,
+  type BroadcastButtonStyleKey,
   type BroadcastFontKey,
+  type BroadcastPatternKey,
+  type FullScreenLayoutKey,
   type MaintenanceDesignKey,
   type PopupDesignKey,
   type PostRecord,
@@ -19,9 +29,10 @@ import {
   type ReelRecord,
   type TopBannerDesignKey,
 } from '@muslimtube/shared';
-import { Button, Chip, Icon, Input, Skeleton, Toggle } from '@/design/components';
+import { BroadcastArtwork, Button, Chip, Icon, Input, Skeleton, Toggle } from '@/design/components';
 import { OtpCodeInput } from '@/features/auth/OtpCodeInput';
 import { useAdminAuth } from '@/features/auth/adminAuthContext';
+import { getCachedSection, setCachedSection } from '@/lib/adminCache';
 import { adminApi, clearAdmin2faToken } from '@/lib/api';
 import { isDevPreviewEnabled, validateAdminEnv } from '@/lib/env';
 import { useDialog } from '@/overlays';
@@ -34,6 +45,108 @@ type ConfigSectionKey =
   | 'fullScreenShowcase'
   | 'pins'
   | 'version';
+
+const LIGHT_SURFACE_KEYS = new Set([
+  'andalus_ivory',
+  'celestial_silver',
+  'amber_sand',
+  'diamond_sky',
+  'pearl',
+  'emerald_calm',
+  'clean_minimal',
+  'amber_alert',
+  'strict_blank',
+  'clean',
+  'warm_cream',
+  'sky_update',
+]);
+
+function isLightKey(key?: string | null): boolean {
+  return Boolean(key && LIGHT_SURFACE_KEYS.has(key));
+}
+
+function ArtworkPresetStrip({
+  label = 'Visual / Image Preset',
+  value,
+  onChange,
+}: {
+  label?: string;
+  value?: BroadcastArtworkKey | null;
+  onChange: (next: BroadcastArtworkKey) => void;
+}) {
+  const active = value ?? 'none';
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+      <span className="mt-field__label">{label}</span>
+      <div className="adm-swatch-strip">
+        {BROADCAST_ARTWORK_OPTIONS.map((opt) => (
+          <button
+            key={opt.key}
+            type="button"
+            className={`adm-swatch-pill ${active === opt.key ? 'adm-swatch-pill--active' : ''}`}
+            onClick={() => onChange(opt.key)}
+          >
+            {opt.key !== 'none' ? (
+              <BroadcastArtwork artwork={opt.key} size={18} color="var(--emerald-deep)" />
+            ) : (
+              <span style={{ fontSize: '12px', opacity: 0.7 }}>∅</span>
+            )}
+            <span>{opt.label}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PatternAndButtonPickers({
+  pattern,
+  buttonStyle,
+  onPatternChange,
+  onButtonStyleChange,
+  hideButtonStyle = false,
+}: {
+  pattern?: BroadcastPatternKey | null;
+  buttonStyle?: BroadcastButtonStyleKey | null;
+  onPatternChange: (next: BroadcastPatternKey) => void;
+  onButtonStyleChange: (next: BroadcastButtonStyleKey) => void;
+  hideButtonStyle?: boolean;
+}) {
+  return (
+    <div className="adm-perm-grid">
+      <label className="mt-field">
+        <span className="mt-field__label">Background Pattern</span>
+        <select
+          className="mt-input"
+          value={pattern ?? 'none'}
+          onChange={(e) => onPatternChange(e.target.value as BroadcastPatternKey)}
+        >
+          {BROADCAST_PATTERN_OPTIONS.map((p) => (
+            <option key={p.key} value={p.key}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {!hideButtonStyle ? (
+        <label className="mt-field">
+          <span className="mt-field__label">Button Style</span>
+          <select
+            className="mt-input"
+            value={buttonStyle ?? 'pill'}
+            onChange={(e) => onButtonStyleChange(e.target.value as BroadcastButtonStyleKey)}
+          >
+            {BROADCAST_BUTTON_STYLE_OPTIONS.map((b) => (
+              <option key={b.key} value={b.key}>
+                {b.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+    </div>
+  );
+}
 
 const SPARKLE_COORDS = [
   { top: '12%', left: '10%', delay: '0s' },
@@ -99,8 +212,12 @@ export default function SettingsSection() {
   const [fsPreviewIdx, setFsPreviewIdx] = useState(0);
 
   // Friendly pickers for multiple ordered pins
-  const [recentPosts, setRecentPosts] = useState<PostRecord[]>([]);
-  const [recentReels, setRecentReels] = useState<ReelRecord[]>([]);
+  const [recentPosts, setRecentPosts] = useState<PostRecord[]>(
+    () => getCachedSection<PostRecord[]>('settings:recentPosts') ?? [],
+  );
+  const [recentReels, setRecentReels] = useState<ReelRecord[]>(
+    () => getCachedSection<ReelRecord[]>('settings:recentReels') ?? [],
+  );
   const [manualPostId, setManualPostId] = useState('');
   const [manualReelId, setManualReelId] = useState('');
 
@@ -111,7 +228,9 @@ export default function SettingsSection() {
     }
     try {
       const { env } = validateAdminEnv();
-      const res = await fetch(`${env.apiBaseUrl}/api/app-config`, { cache: 'no-store' });
+      const res = await fetch(`${env.apiBaseUrl}/api/app-config?fresh=1&_=${Date.now()}`, {
+        cache: 'no-store',
+      });
       if (res.ok) {
         const data = (await res.json()) as AppPublicConfig;
         setConfig({
@@ -143,18 +262,23 @@ export default function SettingsSection() {
     return () => window.clearTimeout(id);
   }, [loadConfig]);
 
-  // Load recent approved posts & reels so admin can pick pins without copying IDs
+  // Load recent approved posts & reels cleanly (cached + minimal=1) for pin dropdowns
   useEffect(() => {
     if (!canManageApp || devPreview || tab !== 'app') return;
+    if (getCachedSection<PostRecord[]>('settings:recentPosts') && getCachedSection<ReelRecord[]>('settings:recentReels')) {
+      return;
+    }
     void Promise.all([
-      adminApi<{ posts: PostRecord[] }>('/api/admin/posts?status=approved&limit=25').catch(() => null),
-      adminApi<{ reels: ReelRecord[] }>('/api/admin/reels?status=approved&limit=25').catch(() => null),
+      adminApi<{ posts: PostRecord[] }>('/api/admin/posts?status=approved&limit=15&minimal=1').catch(() => null),
+      adminApi<{ reels: ReelRecord[] }>('/api/admin/reels?status=approved&limit=15&minimal=1').catch(() => null),
     ]).then(([postRes, reelRes]) => {
       if (postRes?.posts) {
         setRecentPosts(postRes.posts);
+        setCachedSection('settings:recentPosts', postRes.posts);
       }
       if (reelRes?.reels) {
         setRecentReels(reelRes.reels);
+        setCachedSection('settings:recentReels', reelRes.reels);
       }
     });
   }, [canManageApp, devPreview, tab]);
@@ -202,42 +326,53 @@ export default function SettingsSection() {
   const pinnedPostIds = normalizePins(config.pinnedPostIds, config.pinnedPostId);
   const pinnedReelIds = normalizePins(config.pinnedReelIds, config.pinnedReelId);
 
-  const pushSection = async (section: ConfigSectionKey, label: string) => {
+  const pushSection = async (
+    section: ConfigSectionKey,
+    label: string,
+    overrideConfig?: AppPublicConfig,
+    rollbackConfig?: AppPublicConfig,
+  ): Promise<boolean> => {
+    const source = overrideConfig ?? config;
+    const sourceFs =
+      source.fullScreenShowcase ?? DEFAULT_APP_PUBLIC_CONFIG.fullScreenShowcase!;
+    const sourcePinnedPosts = normalizePins(source.pinnedPostIds, source.pinnedPostId);
+    const sourcePinnedReels = normalizePins(source.pinnedReelIds, source.pinnedReelId);
+
     setSavingSection(section);
     try {
       let body: Record<string, unknown> = { section };
       if (section === 'maintenance') {
-        body = { section, maintenance: config.maintenance };
+        body = { section, maintenance: source.maintenance };
       } else if (section === 'topBanner') {
-        body = { section, topBanner: config.topBanner };
+        body = { section, topBanner: source.topBanner };
       } else if (section === 'popupModal') {
-        body = { section, popupModal: config.popupModal };
+        body = { section, popupModal: source.popupModal };
       } else if (section === 'promoSlides') {
         body = {
           section,
-          promoSlidesEnabled: config.promoSlidesEnabled,
-          promoSlides: config.promoSlides,
+          promoSlidesEnabled: source.promoSlidesEnabled,
+          promoSlides: source.promoSlides,
         };
       } else if (section === 'fullScreenShowcase') {
         body = {
           section,
-          fullScreenShowcase: fsShowcase,
+          fullScreenShowcase: sourceFs,
         };
       } else if (section === 'pins') {
         body = {
           section,
-          pinnedPostIds,
-          pinnedReelIds,
-          pinnedPostId: pinnedPostIds[0] ?? null,
-          pinnedReelId: pinnedReelIds[0] ?? null,
+          pinnedPostIds: sourcePinnedPosts,
+          pinnedReelIds: sourcePinnedReels,
+          pinnedPostId: sourcePinnedPosts[0] ?? null,
+          pinnedReelId: sourcePinnedReels[0] ?? null,
         };
       } else if (section === 'version') {
         body = {
           section,
-          latestVersion: config.latestVersion.trim() || '1.0.0',
-          forceUpdate: config.forceUpdate,
-          updateUrl: config.updateUrl,
-          releaseNotes: config.releaseNotes,
+          latestVersion: source.latestVersion.trim() || '1.0.0',
+          forceUpdate: source.forceUpdate,
+          updateUrl: source.updateUrl,
+          releaseNotes: source.releaseNotes,
         };
       }
 
@@ -246,57 +381,166 @@ export default function SettingsSection() {
           method: 'PATCH',
           body,
         });
-        setConfig((prev) => ({ ...prev, ...saved }));
+        setConfig((prev) => ({
+          ...prev,
+          ...saved,
+          pinnedPostIds: normalizePins(saved.pinnedPostIds, saved.pinnedPostId),
+          pinnedReelIds: normalizePins(saved.pinnedReelIds, saved.pinnedReelId),
+        }));
       }
-      toast({ message: `${label} updated live for all app users`, tone: 'success' });
+      toast({ message: `${label} live for all app users`, tone: 'success' });
+      return true;
     } catch (err) {
+      if (rollbackConfig) {
+        setConfig(rollbackConfig);
+      }
       await alert({
         title: 'Could not save changes',
         message: err instanceof Error ? err.message : 'Please check your fields and try again.',
       });
+      return false;
     } finally {
       setSavingSection(null);
     }
   };
 
+  const makeStarterPromoSlide = (): AppPromoSlide => ({
+    id: `slide-${Date.now()}`,
+    title: 'Important Announcement',
+    subtitle: 'Write short highlights users can swipe through at the top of Home.',
+    badge: 'Featured',
+    theme: 'madinah_emerald',
+    font: 'modern',
+    artwork: 'crescent_stars',
+    pattern: 'radial_halo',
+    buttonStyle: 'pill',
+    sparkle: false,
+    actionLabel: '',
+    actionUrl: '',
+  });
+
+  const makeStarterFullScreenSlide = (): AppPromoSlide => ({
+    id: `fs-${Date.now()}`,
+    title: 'Welcome to What’s New',
+    subtitle: 'Explore faster Reels, peaceful Islamic reminders, and an improved MuslimTube experience.',
+    badge: 'Featured Update',
+    theme: 'madinah_emerald',
+    font: 'geometric',
+    artwork: 'crescent_stars',
+    pattern: 'mihrab_arch',
+    buttonStyle: 'gold_foil',
+    layout: 'centered_hero',
+    highlights: ['Faster Reels', 'Verified Content', 'Clean Experience'],
+    sparkle: true,
+    actionLabel: '',
+    actionUrl: '',
+  });
+
+  const toggleSectionLive = async (
+    section: 'maintenance' | 'topBanner' | 'popupModal' | 'promoSlides' | 'fullScreenShowcase',
+    nextEnabled: boolean,
+  ) => {
+    if (savingSection) return;
+    const prevConfig = config;
+    let nextConfig: AppPublicConfig = prevConfig;
+    let label = 'Setting';
+
+    if (section === 'maintenance') {
+      label = nextEnabled ? 'Maintenance Screen turned ON' : 'Maintenance Screen turned OFF';
+      nextConfig = {
+        ...prevConfig,
+        maintenance: {
+          ...prevConfig.maintenance,
+          enabled: nextEnabled,
+          title:
+            nextEnabled && !prevConfig.maintenance.title.trim()
+              ? 'Scheduled maintenance'
+              : prevConfig.maintenance.title,
+          message:
+            nextEnabled && !prevConfig.maintenance.message.trim()
+              ? 'MuslimTube is briefly upgrading its servers. Please check back soon.'
+              : prevConfig.maintenance.message,
+        },
+      };
+    } else if (section === 'topBanner') {
+      label = nextEnabled ? 'Floating Top Bar turned ON' : 'Floating Top Bar turned OFF';
+      nextConfig = {
+        ...prevConfig,
+        topBanner: {
+          ...prevConfig.topBanner,
+          enabled: nextEnabled,
+          text:
+            nextEnabled && !prevConfig.topBanner.text.trim()
+              ? 'Assalamu Alaikum! Check out the latest updates on MuslimTube.'
+              : prevConfig.topBanner.text,
+        },
+      };
+    } else if (section === 'popupModal') {
+      label = nextEnabled ? 'Center Pop-up turned ON' : 'Center Pop-up turned OFF';
+      nextConfig = {
+        ...prevConfig,
+        popupModal: {
+          ...prevConfig.popupModal,
+          enabled: nextEnabled,
+          id: prevConfig.popupModal.id.trim() || `notice-${Date.now()}`,
+          title:
+            nextEnabled && !prevConfig.popupModal.title.trim()
+              ? 'Welcome to MuslimTube'
+              : prevConfig.popupModal.title,
+          message:
+            nextEnabled && !prevConfig.popupModal.message.trim()
+              ? 'We have prepared helpful updates and fresh content for you.'
+              : prevConfig.popupModal.message,
+        },
+      };
+    } else if (section === 'promoSlides') {
+      label = nextEnabled ? 'Home Showcase Cards turned ON' : 'Home Showcase Cards turned OFF';
+      const nextSlides =
+        nextEnabled && prevConfig.promoSlides.length === 0
+          ? [makeStarterPromoSlide()]
+          : prevConfig.promoSlides;
+      nextConfig = {
+        ...prevConfig,
+        promoSlidesEnabled: nextEnabled,
+        promoSlides: nextSlides,
+      };
+    } else if (section === 'fullScreenShowcase') {
+      label = nextEnabled ? 'Full-Screen Launch Showcase turned ON' : 'Full-Screen Launch Showcase turned OFF';
+      const nextSlides =
+        nextEnabled && fsShowcase.slides.length === 0
+          ? [makeStarterFullScreenSlide()]
+          : fsShowcase.slides;
+      nextConfig = {
+        ...prevConfig,
+        fullScreenShowcase: {
+          ...fsShowcase,
+          enabled: nextEnabled,
+          campaignId: fsShowcase.campaignId.trim() || `launch-${Date.now()}`,
+          slides: nextSlides,
+        },
+      };
+    }
+
+    setConfig(nextConfig);
+    await pushSection(section, label, nextConfig, prevConfig);
+  };
+
   const addPromoSlide = () => {
     if (config.promoSlides.length >= 10) return;
-    const nextSlide: AppPromoSlide = {
-      id: `slide-${Date.now()}`,
-      title: 'Important Announcement',
-      subtitle: 'Write short highlights users can swipe through at the top of Home.',
-      badge: 'Featured',
-      theme: 'emerald',
-      font: 'modern',
-      sparkle: false,
-      actionLabel: '',
-      actionUrl: '',
-    };
+    const nextSlide = makeStarterPromoSlide();
     setConfig((prev) => ({
       ...prev,
-      promoSlidesEnabled: true,
       promoSlides: [...prev.promoSlides, nextSlide],
     }));
   };
 
   const addFullScreenSlide = () => {
     if (fsShowcase.slides.length >= 6) return;
-    const nextSlide: AppPromoSlide = {
-      id: `fs-${Date.now()}`,
-      title: 'Welcome to What’s New',
-      subtitle: 'Describe a major update or message before users enter MuslimTube.',
-      badge: 'Major Update',
-      theme: 'festive_sparkle',
-      font: 'geometric',
-      sparkle: true,
-      actionLabel: '',
-      actionUrl: '',
-    };
+    const nextSlide = makeStarterFullScreenSlide();
     setConfig((prev) => ({
       ...prev,
       fullScreenShowcase: {
         ...fsShowcase,
-        enabled: true,
         slides: [...fsShowcase.slides, nextSlide],
       },
     }));
@@ -329,18 +573,29 @@ export default function SettingsSection() {
     fsShowcase.slides[Math.min(fsPreviewIdx, Math.max(0, fsShowcase.slides.length - 1))];
   const activeFsPreset = findPreset(PROMO_SLIDE_DESIGNS, activeFsSlide?.theme);
 
+  const updatePinsLive = (nextPosts: string[], nextReels: string[], label: string) => {
+    const prevConfig = config;
+    const nextConfig: AppPublicConfig = {
+      ...prevConfig,
+      pinnedPostIds: nextPosts,
+      pinnedPostId: nextPosts[0] ?? null,
+      pinnedReelIds: nextReels,
+      pinnedReelId: nextReels[0] ?? null,
+    };
+    setConfig(nextConfig);
+    void pushSection('pins', label, nextConfig, prevConfig);
+  };
+
   const addPinnedPost = (id: string) => {
     const clean = id.trim();
     if (!clean || pinnedPostIds.includes(clean) || pinnedPostIds.length >= 15) return;
-    const next = [...pinnedPostIds, clean];
-    setConfig((prev) => ({ ...prev, pinnedPostIds: next, pinnedPostId: next[0] ?? null }));
+    updatePinsLive([...pinnedPostIds, clean], pinnedReelIds, 'Pinned Post');
   };
 
   const addPinnedReel = (id: string) => {
     const clean = id.trim();
     if (!clean || pinnedReelIds.includes(clean) || pinnedReelIds.length >= 15) return;
-    const next = [...pinnedReelIds, clean];
-    setConfig((prev) => ({ ...prev, pinnedReelIds: next, pinnedReelId: next[0] ?? null }));
+    updatePinsLive(pinnedPostIds, [...pinnedReelIds, clean], 'Pinned Reel');
   };
 
   return (
@@ -459,21 +714,19 @@ export default function SettingsSection() {
                 </p>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <Chip tone={config.maintenance.enabled ? 'warning' : 'neutral'}>
+                  {savingSection === 'maintenance'
+                    ? 'Saving…'
+                    : config.maintenance.enabled
+                      ? 'ON · Live'
+                      : 'Off'}
+                </Chip>
                 <Toggle
                   checked={config.maintenance.enabled}
+                  disabled={savingSection === 'maintenance'}
                   label="Turn on lock screen"
-                  onChange={(enabled) =>
-                    setConfig((prev) => ({ ...prev, maintenance: { ...prev.maintenance, enabled } }))
-                  }
+                  onChange={(enabled) => void toggleSectionLive('maintenance', enabled)}
                 />
-                <Button
-                  size="sm"
-                  variant="primary"
-                  loading={savingSection === 'maintenance'}
-                  onClick={() => void pushSection('maintenance', 'Maintenance screen')}
-                >
-                  Publish Live
-                </Button>
               </div>
             </div>
 
@@ -625,6 +878,44 @@ export default function SettingsSection() {
                     <span>Add sparkle effect</span>
                   </label>
                 </div>
+
+                <ArtworkPresetStrip
+                  label="Center Illustration Preset"
+                  value={config.maintenance.artwork}
+                  onChange={(artwork) =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      maintenance: { ...prev.maintenance, artwork },
+                    }))
+                  }
+                />
+                <PatternAndButtonPickers
+                  pattern={config.maintenance.pattern}
+                  buttonStyle={config.maintenance.buttonStyle}
+                  hideButtonStyle={maintKey === 'strict_blank'}
+                  onPatternChange={(pattern) =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      maintenance: { ...prev.maintenance, pattern },
+                    }))
+                  }
+                  onButtonStyleChange={(buttonStyle) =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      maintenance: { ...prev.maintenance, buttonStyle },
+                    }))
+                  }
+                />
+                <div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={savingSection === 'maintenance'}
+                    onClick={() => void pushSection('maintenance', 'Maintenance design & text')}
+                  >
+                    Save text &amp; design edits
+                  </Button>
+                </div>
               </div>
 
               <div className="adm-preview-box">
@@ -653,7 +944,35 @@ export default function SettingsSection() {
                     alignItems: 'center',
                   }}
                 >
+                  {getBroadcastPatternBackground(config.maintenance.pattern, isLightKey(maintKey)).backgroundImage ? (
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        pointerEvents: 'none',
+                        ...getBroadcastPatternBackground(config.maintenance.pattern, isLightKey(maintKey)),
+                      }}
+                    />
+                  ) : null}
                   <PreviewSparkles active={maintSparkle} />
+                  {config.maintenance.artwork && config.maintenance.artwork !== 'none' ? (
+                    <div
+                      style={{
+                        position: 'relative',
+                        zIndex: 1,
+                        width: 48,
+                        height: 48,
+                        borderRadius: '15px',
+                        background: maintPreset.badgeBg,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <BroadcastArtwork artwork={config.maintenance.artwork} size={32} color={maintPreset.badgeText} />
+                    </div>
+                  ) : null}
                   {maintKey !== 'strict_blank' ? (
                     <span
                       style={{
@@ -717,21 +1036,19 @@ export default function SettingsSection() {
                 </p>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <Chip tone={config.topBanner.enabled ? 'emerald' : 'neutral'}>
+                  {savingSection === 'topBanner'
+                    ? 'Saving…'
+                    : config.topBanner.enabled
+                      ? 'ON · Live'
+                      : 'Off'}
+                </Chip>
                 <Toggle
                   checked={config.topBanner.enabled}
+                  disabled={savingSection === 'topBanner'}
                   label="Show top bar"
-                  onChange={(enabled) =>
-                    setConfig((prev) => ({ ...prev, topBanner: { ...prev.topBanner, enabled } }))
-                  }
+                  onChange={(enabled) => void toggleSectionLive('topBanner', enabled)}
                 />
-                <Button
-                  size="sm"
-                  variant="primary"
-                  loading={savingSection === 'topBanner'}
-                  onClick={() => void pushSection('topBanner', 'Floating Top Bar')}
-                >
-                  Publish Top Bar
-                </Button>
               </div>
             </div>
 
@@ -863,6 +1180,43 @@ export default function SettingsSection() {
                     <span>Sparkle effect</span>
                   </label>
                 </div>
+
+                <ArtworkPresetStrip
+                  label="Bar Icon / Image Preset"
+                  value={config.topBanner.artwork}
+                  onChange={(artwork) =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      topBanner: { ...prev.topBanner, artwork },
+                    }))
+                  }
+                />
+                <PatternAndButtonPickers
+                  pattern={config.topBanner.pattern}
+                  buttonStyle={config.topBanner.buttonStyle}
+                  onPatternChange={(pattern) =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      topBanner: { ...prev.topBanner, pattern },
+                    }))
+                  }
+                  onButtonStyleChange={(buttonStyle) =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      topBanner: { ...prev.topBanner, buttonStyle },
+                    }))
+                  }
+                />
+                <div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={savingSection === 'topBanner'}
+                    onClick={() => void pushSection('topBanner', 'Floating Top Bar edits')}
+                  >
+                    Save text &amp; design edits
+                  </Button>
+                </div>
               </div>
 
               <div className="adm-preview-box">
@@ -892,8 +1246,22 @@ export default function SettingsSection() {
                     fontWeight: 700,
                   }}
                 >
+                  {getBroadcastPatternBackground(config.topBanner.pattern, isLightKey(bannerKey)).backgroundImage ? (
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        pointerEvents: 'none',
+                        ...getBroadcastPatternBackground(config.topBanner.pattern, isLightKey(bannerKey)),
+                      }}
+                    />
+                  ) : null}
                   <PreviewSparkles active={bannerSparkle} />
                   <div style={{ position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                    {config.topBanner.artwork && config.topBanner.artwork !== 'none' ? (
+                      <BroadcastArtwork artwork={config.topBanner.artwork} size={22} color={bannerPreset.badgeText} />
+                    ) : null}
                     {config.topBanner.badgeLabel ? (
                       <span
                         style={{
@@ -943,21 +1311,19 @@ export default function SettingsSection() {
                 </p>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <Chip tone={config.popupModal.enabled ? 'emerald' : 'neutral'}>
+                  {savingSection === 'popupModal'
+                    ? 'Saving…'
+                    : config.popupModal.enabled
+                      ? 'ON · Live'
+                      : 'Off'}
+                </Chip>
                 <Toggle
                   checked={config.popupModal.enabled}
+                  disabled={savingSection === 'popupModal'}
                   label="Show pop-up"
-                  onChange={(enabled) =>
-                    setConfig((prev) => ({ ...prev, popupModal: { ...prev.popupModal, enabled } }))
-                  }
+                  onChange={(enabled) => void toggleSectionLive('popupModal', enabled)}
                 />
-                <Button
-                  size="sm"
-                  variant="primary"
-                  loading={savingSection === 'popupModal'}
-                  onClick={() => void pushSection('popupModal', 'Center Pop-up')}
-                >
-                  Publish Pop-up
-                </Button>
               </div>
             </div>
 
@@ -1128,6 +1494,43 @@ export default function SettingsSection() {
                     <span>Add sparkle effect</span>
                   </label>
                 </div>
+
+                <ArtworkPresetStrip
+                  label="Pop-up Visual / Image Preset"
+                  value={config.popupModal.artwork}
+                  onChange={(artwork) =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      popupModal: { ...prev.popupModal, artwork },
+                    }))
+                  }
+                />
+                <PatternAndButtonPickers
+                  pattern={config.popupModal.pattern}
+                  buttonStyle={config.popupModal.buttonStyle}
+                  onPatternChange={(pattern) =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      popupModal: { ...prev.popupModal, pattern },
+                    }))
+                  }
+                  onButtonStyleChange={(buttonStyle) =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      popupModal: { ...prev.popupModal, buttonStyle },
+                    }))
+                  }
+                />
+                <div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={savingSection === 'popupModal'}
+                    onClick={() => void pushSection('popupModal', 'Center Pop-up edits')}
+                  >
+                    Save text &amp; design edits
+                  </Button>
+                </div>
               </div>
 
               <div className="adm-preview-box">
@@ -1155,7 +1558,35 @@ export default function SettingsSection() {
                     fontFamily: popupFont,
                   }}
                 >
+                  {getBroadcastPatternBackground(config.popupModal.pattern, isLightKey(popupKey)).backgroundImage ? (
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        pointerEvents: 'none',
+                        ...getBroadcastPatternBackground(config.popupModal.pattern, isLightKey(popupKey)),
+                      }}
+                    />
+                  ) : null}
                   <PreviewSparkles active={popupSparkle} />
+                  {config.popupModal.artwork && config.popupModal.artwork !== 'none' ? (
+                    <div
+                      style={{
+                        position: 'relative',
+                        zIndex: 1,
+                        width: 48,
+                        height: 48,
+                        borderRadius: '15px',
+                        background: popupPreset.badgeBg,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <BroadcastArtwork artwork={config.popupModal.artwork} size={32} color={popupPreset.badgeText} />
+                    </div>
+                  ) : null}
                   <span
                     style={{
                       position: 'relative',
@@ -1225,23 +1656,29 @@ export default function SettingsSection() {
                 </p>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <Chip tone={config.promoSlidesEnabled ? 'emerald' : 'neutral'}>
+                  {savingSection === 'promoSlides'
+                    ? 'Saving…'
+                    : config.promoSlidesEnabled
+                      ? 'ON · Live'
+                      : 'Off'}
+                </Chip>
                 <Toggle
                   checked={config.promoSlidesEnabled}
+                  disabled={savingSection === 'promoSlides'}
                   label="Show cards"
-                  onChange={(promoSlidesEnabled) =>
-                    setConfig((prev) => ({ ...prev, promoSlidesEnabled }))
-                  }
+                  onChange={(promoSlidesEnabled) => void toggleSectionLive('promoSlides', promoSlidesEnabled)}
                 />
                 <Button size="sm" variant="secondary" onClick={addPromoSlide} disabled={config.promoSlides.length >= 10}>
                   + Add Card
                 </Button>
                 <Button
                   size="sm"
-                  variant="primary"
+                  variant="ghost"
                   loading={savingSection === 'promoSlides'}
-                  onClick={() => void pushSection('promoSlides', 'Sliding Showcase Cards')}
+                  onClick={() => void pushSection('promoSlides', 'Sliding Showcase Cards edits')}
                 >
-                  Publish Cards
+                  Save card edits
                 </Button>
               </div>
             </div>
@@ -1423,6 +1860,38 @@ export default function SettingsSection() {
                         }
                       />
                     </div>
+                    <ArtworkPresetStrip
+                      label="Card Artwork Preset"
+                      value={slide.artwork}
+                      onChange={(artwork) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          promoSlides: prev.promoSlides.map((s) =>
+                            s.id === slide.id ? { ...s, artwork } : s,
+                          ),
+                        }))
+                      }
+                    />
+                    <PatternAndButtonPickers
+                      pattern={slide.pattern}
+                      buttonStyle={slide.buttonStyle}
+                      onPatternChange={(pattern) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          promoSlides: prev.promoSlides.map((s) =>
+                            s.id === slide.id ? { ...s, pattern } : s,
+                          ),
+                        }))
+                      }
+                      onButtonStyleChange={(buttonStyle) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          promoSlides: prev.promoSlides.map((s) =>
+                            s.id === slide.id ? { ...s, buttonStyle } : s,
+                          ),
+                        }))
+                      }
+                    />
                     <label style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', fontWeight: 600 }}>
                       <input
                         type="checkbox"
@@ -1456,27 +1925,56 @@ export default function SettingsSection() {
                       gap: '8px',
                     }}
                   >
+                    {getBroadcastPatternBackground(slide.pattern ?? 'radial_halo', isLightKey(slide.theme)).backgroundImage ? (
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          position: 'absolute',
+                          inset: 0,
+                          pointerEvents: 'none',
+                          ...getBroadcastPatternBackground(slide.pattern ?? 'radial_halo', isLightKey(slide.theme)),
+                        }}
+                      />
+                    ) : null}
                     <PreviewSparkles active={showSparkle} />
-                    <div style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                      {slide.badge ? (
-                        <span
+                    <div style={{ position: 'relative', zIndex: 1, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 }}>
+                        {slide.badge ? (
+                          <span
+                            style={{
+                              alignSelf: 'flex-start',
+                              fontSize: '10px',
+                              fontWeight: 800,
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              background: preset.badgeBg,
+                              color: preset.badgeText,
+                            }}
+                          >
+                            {slide.badge}
+                          </span>
+                        ) : null}
+                        <div style={{ fontSize: '15px', fontWeight: 800 }}>{slide.title}</div>
+                        <div style={{ fontSize: '12.5px', color: preset.subTextColor, lineHeight: 1.45 }}>
+                          {slide.subtitle}
+                        </div>
+                      </div>
+                      {slide.artwork && slide.artwork !== 'none' ? (
+                        <div
                           style={{
-                            alignSelf: 'flex-start',
-                            fontSize: '10px',
-                            fontWeight: 800,
-                            padding: '2px 8px',
-                            borderRadius: '999px',
+                            width: 44,
+                            height: 44,
+                            borderRadius: '14px',
                             background: preset.badgeBg,
-                            color: preset.badgeText,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
                           }}
                         >
-                          {slide.badge}
-                        </span>
+                          <BroadcastArtwork artwork={slide.artwork} size={30} color={preset.badgeText} />
+                        </div>
                       ) : null}
-                      <div style={{ fontSize: '15px', fontWeight: 800 }}>{slide.title}</div>
-                      <div style={{ fontSize: '12.5px', color: preset.subTextColor, lineHeight: 1.45 }}>
-                        {slide.subtitle}
-                      </div>
                     </div>
                     {slide.actionLabel && slide.actionUrl ? (
                       <span
@@ -1485,9 +1983,10 @@ export default function SettingsSection() {
                           zIndex: 1,
                           alignSelf: 'flex-start',
                           padding: '5px 11px',
-                          borderRadius: '999px',
-                          background: preset.buttonBg,
-                          color: preset.buttonText,
+                          borderRadius: getBroadcastButtonAppearance(slide.buttonStyle, preset).borderRadius,
+                          background: getBroadcastButtonAppearance(slide.buttonStyle, preset).background,
+                          color: getBroadcastButtonAppearance(slide.buttonStyle, preset).color,
+                          border: getBroadcastButtonAppearance(slide.buttonStyle, preset).border,
                           fontSize: '11.5px',
                           fontWeight: 800,
                         }}
@@ -1511,15 +2010,18 @@ export default function SettingsSection() {
                 </p>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <Chip tone={fsShowcase.enabled ? 'emerald' : 'neutral'}>
+                  {savingSection === 'fullScreenShowcase'
+                    ? 'Saving…'
+                    : fsShowcase.enabled
+                      ? 'ON · Live'
+                      : 'Off'}
+                </Chip>
                 <Toggle
                   checked={fsShowcase.enabled}
+                  disabled={savingSection === 'fullScreenShowcase'}
                   label="Turn on launch showcase"
-                  onChange={(enabled) =>
-                    setConfig((prev) => ({
-                      ...prev,
-                      fullScreenShowcase: { ...fsShowcase, enabled },
-                    }))
-                  }
+                  onChange={(enabled) => void toggleSectionLive('fullScreenShowcase', enabled)}
                 />
                 <Button
                   size="sm"
@@ -1531,11 +2033,11 @@ export default function SettingsSection() {
                 </Button>
                 <Button
                   size="sm"
-                  variant="primary"
+                  variant="ghost"
                   loading={savingSection === 'fullScreenShowcase'}
-                  onClick={() => void pushSection('fullScreenShowcase', 'Full-Screen Showcase')}
+                  onClick={() => void pushSection('fullScreenShowcase', 'Full-Screen Showcase edits')}
                 >
-                  Publish Launch Showcase
+                  Save slide edits
                 </Button>
               </div>
             </div>
@@ -1626,9 +2128,9 @@ export default function SettingsSection() {
                     style={{
                       position: 'relative',
                       overflow: 'hidden',
-                      borderRadius: '18px',
-                      padding: '22px 16px',
-                      minHeight: '210px',
+                      borderRadius: '20px',
+                      padding: '20px 16px',
+                      minHeight: '260px',
                       background: activeFsPreset.background,
                       border: activeFsPreset.border,
                       color: activeFsPreset.textColor,
@@ -1641,6 +2143,17 @@ export default function SettingsSection() {
                       gap: '10px',
                     }}
                   >
+                    {getBroadcastPatternBackground(activeFsSlide.pattern ?? 'mihrab_arch', isLightKey(activeFsSlide.theme)).backgroundImage ? (
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          position: 'absolute',
+                          inset: 0,
+                          pointerEvents: 'none',
+                          ...getBroadcastPatternBackground(activeFsSlide.pattern ?? 'mihrab_arch', isLightKey(activeFsSlide.theme)),
+                        }}
+                      />
+                    ) : null}
                     <PreviewSparkles active={activeFsSlide.sparkle ?? activeFsPreset.defaultSparkle} />
                     <div style={{ position: 'relative', zIndex: 1, width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span style={{ fontSize: '11px', fontWeight: 800 }}>MuslimTube</span>
@@ -1650,16 +2163,77 @@ export default function SettingsSection() {
                         </span>
                       ) : null}
                     </div>
-                    <div style={{ position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px' }}>
+                    <div
+                      style={{
+                        position: 'relative',
+                        zIndex: 1,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: '7px',
+                        padding: activeFsSlide.layout && activeFsSlide.layout !== 'centered_hero' ? '14px 12px' : 0,
+                        borderRadius: activeFsSlide.layout === 'mihrab_arch' ? '90px 90px 16px 16px' : '18px',
+                        background:
+                          activeFsSlide.layout && activeFsSlide.layout !== 'centered_hero'
+                            ? isLightKey(activeFsSlide.theme)
+                              ? 'rgba(255,255,255,0.62)'
+                              : 'rgba(255,255,255,0.07)'
+                            : 'transparent',
+                        border:
+                          activeFsSlide.layout && activeFsSlide.layout !== 'centered_hero'
+                            ? activeFsPreset.border
+                            : 'none',
+                        width: '100%',
+                      }}
+                    >
+                      {(activeFsSlide.artwork ?? 'crescent_stars') !== 'none' ? (
+                        <div
+                          style={{
+                            width: 60,
+                            height: 60,
+                            borderRadius: activeFsSlide.layout === 'mihrab_arch' ? '30px 30px 14px 14px' : '20px',
+                            background: activeFsPreset.badgeBg,
+                            border: activeFsPreset.border,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <BroadcastArtwork
+                            artwork={activeFsSlide.artwork ?? 'crescent_stars'}
+                            size={40}
+                            color={activeFsPreset.badgeText}
+                          />
+                        </div>
+                      ) : null}
                       {activeFsSlide.badge ? (
                         <span style={{ fontSize: '10px', fontWeight: 800, padding: '2px 9px', borderRadius: '999px', background: activeFsPreset.badgeBg, color: activeFsPreset.badgeText }}>
                           {activeFsSlide.badge}
                         </span>
                       ) : null}
-                      <div style={{ fontSize: '17px', fontWeight: 800 }}>{activeFsSlide.title}</div>
-                      <div style={{ fontSize: '12px', color: activeFsPreset.subTextColor, lineHeight: 1.45 }}>
+                      <div style={{ fontSize: '16.5px', fontWeight: 800 }}>{activeFsSlide.title}</div>
+                      <div style={{ fontSize: '11.5px', color: activeFsPreset.subTextColor, lineHeight: 1.45 }}>
                         {activeFsSlide.subtitle}
                       </div>
+                      {activeFsSlide.highlights && activeFsSlide.highlights.length > 0 ? (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', justifyContent: 'center' }}>
+                          {activeFsSlide.highlights.map((h, hIdx) => (
+                            <span
+                              key={hIdx}
+                              style={{
+                                fontSize: '9.5px',
+                                fontWeight: 700,
+                                padding: '2px 7px',
+                                borderRadius: '999px',
+                                background: activeFsPreset.badgeBg,
+                                color: activeFsPreset.textColor,
+                              }}
+                            >
+                              ✓ {h}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
                     </div>
                     <div style={{ position: 'relative', zIndex: 1, width: '100%', display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'center' }}>
                       {fsShowcase.slides.length > 1 ? (
@@ -1674,7 +2248,7 @@ export default function SettingsSection() {
                                 width: sIdx === fsPreviewIdx ? '18px' : '6px',
                                 height: '6px',
                                 borderRadius: '999px',
-                                background: sIdx === fsPreviewIdx ? activeFsPreset.buttonBg : activeFsPreset.badgeBg,
+                                background: sIdx === fsPreviewIdx ? activeFsPreset.badgeText : activeFsPreset.badgeBg,
                               }}
                             />
                           ))}
@@ -1689,10 +2263,11 @@ export default function SettingsSection() {
                         }
                         style={{
                           width: '100%',
-                          padding: '8px 12px',
-                          borderRadius: '10px',
-                          background: activeFsPreset.buttonBg,
-                          color: activeFsPreset.buttonText,
+                          padding: '9px 12px',
+                          borderRadius: getBroadcastButtonAppearance(activeFsSlide.buttonStyle, activeFsPreset).borderRadius,
+                          background: getBroadcastButtonAppearance(activeFsSlide.buttonStyle, activeFsPreset).background,
+                          color: getBroadcastButtonAppearance(activeFsSlide.buttonStyle, activeFsPreset).color,
+                          border: getBroadcastButtonAppearance(activeFsSlide.buttonStyle, activeFsPreset).border,
                           fontSize: '12px',
                           fontWeight: 800,
                         }}
@@ -1780,13 +2355,41 @@ export default function SettingsSection() {
                     </Button>
                   </div>
                 </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                  <span className="mt-field__label">Luxury Color Palette Swatches</span>
+                  <div className="adm-swatch-strip">
+                    {PROMO_SLIDE_DESIGNS.slice(0, 12).map((d) => (
+                      <button
+                        key={d.key}
+                        type="button"
+                        className={`adm-swatch-pill ${slide.theme === d.key ? 'adm-swatch-pill--active' : ''}`}
+                        onClick={() => {
+                          setFsPreviewIdx(idx);
+                          setConfig((prev) => ({
+                            ...prev,
+                            fullScreenShowcase: {
+                              ...fsShowcase,
+                              slides: fsShowcase.slides.map((s) =>
+                                s.id === slide.id ? { ...s, theme: d.key } : s,
+                              ),
+                            },
+                          }));
+                        }}
+                      >
+                        <span className="adm-swatch-dot" style={{ background: d.swatch }} />
+                        <span>{d.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <div className="adm-perm-grid">
                   <label className="mt-field">
-                    <span className="mt-field__label">Full-Screen Design</span>
+                    <span className="mt-field__label">All Color Themes (20 options)</span>
                     <select
                       className="mt-input"
                       value={slide.theme}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setFsPreviewIdx(idx);
                         setConfig((prev) => ({
                           ...prev,
                           fullScreenShowcase: {
@@ -1797,8 +2400,8 @@ export default function SettingsSection() {
                                 : s,
                             ),
                           },
-                        }))
-                      }
+                        }));
+                      }}
                     >
                       {PROMO_SLIDE_DESIGNS.map((d) => (
                         <option key={d.key} value={d.key}>
@@ -1834,6 +2437,100 @@ export default function SettingsSection() {
                     </select>
                   </label>
                 </div>
+                <div className="adm-perm-grid">
+                  <label className="mt-field">
+                    <span className="mt-field__label">Screen Frame Layout</span>
+                    <select
+                      className="mt-input"
+                      value={slide.layout ?? 'centered_hero'}
+                      onChange={(e) => {
+                        setFsPreviewIdx(idx);
+                        setConfig((prev) => ({
+                          ...prev,
+                          fullScreenShowcase: {
+                            ...fsShowcase,
+                            slides: fsShowcase.slides.map((s) =>
+                              s.id === slide.id
+                                ? { ...s, layout: e.target.value as FullScreenLayoutKey }
+                                : s,
+                            ),
+                          },
+                        }));
+                      }}
+                    >
+                      {FULLSCREEN_LAYOUT_OPTIONS.map((l) => (
+                        <option key={l.key} value={l.key}>
+                          {l.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <Input
+                    label="Highlight Pills (comma separated, up to 3)"
+                    placeholder="e.g. Faster Reels, Verified Content, Clean UI"
+                    value={(slide.highlights ?? []).join(', ')}
+                    onChange={(e) => {
+                      const items = e.target.value
+                        .split(',')
+                        .map((part) => part.trim())
+                        .filter(Boolean)
+                        .slice(0, 3);
+                      setConfig((prev) => ({
+                        ...prev,
+                        fullScreenShowcase: {
+                          ...fsShowcase,
+                          slides: fsShowcase.slides.map((s) =>
+                            s.id === slide.id ? { ...s, highlights: items } : s,
+                          ),
+                        },
+                      }));
+                    }}
+                  />
+                </div>
+                <ArtworkPresetStrip
+                  label="Hero Illustration / Artwork Preset"
+                  value={slide.artwork ?? 'crescent_stars'}
+                  onChange={(artwork) => {
+                    setFsPreviewIdx(idx);
+                    setConfig((prev) => ({
+                      ...prev,
+                      fullScreenShowcase: {
+                        ...fsShowcase,
+                        slides: fsShowcase.slides.map((s) =>
+                          s.id === slide.id ? { ...s, artwork } : s,
+                        ),
+                      },
+                    }));
+                  }}
+                />
+                <PatternAndButtonPickers
+                  pattern={slide.pattern ?? 'mihrab_arch'}
+                  buttonStyle={slide.buttonStyle ?? 'gold_foil'}
+                  onPatternChange={(pattern) => {
+                    setFsPreviewIdx(idx);
+                    setConfig((prev) => ({
+                      ...prev,
+                      fullScreenShowcase: {
+                        ...fsShowcase,
+                        slides: fsShowcase.slides.map((s) =>
+                          s.id === slide.id ? { ...s, pattern } : s,
+                        ),
+                      },
+                    }));
+                  }}
+                  onButtonStyleChange={(buttonStyle) => {
+                    setFsPreviewIdx(idx);
+                    setConfig((prev) => ({
+                      ...prev,
+                      fullScreenShowcase: {
+                        ...fsShowcase,
+                        slides: fsShowcase.slides.map((s) =>
+                          s.id === slide.id ? { ...s, buttonStyle } : s,
+                        ),
+                      },
+                    }));
+                  }}
+                />
                 <div className="adm-perm-grid">
                   <Input
                     label="Big Title"
@@ -1931,7 +2628,7 @@ export default function SettingsSection() {
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => setConfig((prev) => ({ ...prev, pinnedPostIds: [], pinnedPostId: null }))}
+                      onClick={() => updatePinsLive([], pinnedReelIds, 'Cleared pinned posts')}
                     >
                       Clear all
                     </Button>
@@ -2012,10 +2709,9 @@ export default function SettingsSection() {
                               size="sm"
                               variant="ghost"
                               disabled={idx === 0}
-                              onClick={() => {
-                                const next = moveItem(pinnedPostIds, idx, -1);
-                                setConfig((prev) => ({ ...prev, pinnedPostIds: next, pinnedPostId: next[0] ?? null }));
-                              }}
+                              onClick={() =>
+                                updatePinsLive(moveItem(pinnedPostIds, idx, -1), pinnedReelIds, 'Pin order')
+                              }
                             >
                               ↑
                             </Button>
@@ -2023,20 +2719,22 @@ export default function SettingsSection() {
                               size="sm"
                               variant="ghost"
                               disabled={idx === pinnedPostIds.length - 1}
-                              onClick={() => {
-                                const next = moveItem(pinnedPostIds, idx, 1);
-                                setConfig((prev) => ({ ...prev, pinnedPostIds: next, pinnedPostId: next[0] ?? null }));
-                              }}
+                              onClick={() =>
+                                updatePinsLive(moveItem(pinnedPostIds, idx, 1), pinnedReelIds, 'Pin order')
+                              }
                             >
                               ↓
                             </Button>
                             <Button
                               size="sm"
                               variant="ghost"
-                              onClick={() => {
-                                const next = pinnedPostIds.filter((id) => id !== pid);
-                                setConfig((prev) => ({ ...prev, pinnedPostIds: next, pinnedPostId: next[0] ?? null }));
-                              }}
+                              onClick={() =>
+                                updatePinsLive(
+                                  pinnedPostIds.filter((id) => id !== pid),
+                                  pinnedReelIds,
+                                  'Removed pinned post',
+                                )
+                              }
                             >
                               <Icon name="close" size={14} />
                             </Button>
@@ -2056,7 +2754,7 @@ export default function SettingsSection() {
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => setConfig((prev) => ({ ...prev, pinnedReelIds: [], pinnedReelId: null }))}
+                      onClick={() => updatePinsLive(pinnedPostIds, [], 'Cleared pinned Reels')}
                     >
                       Clear all
                     </Button>
@@ -2137,10 +2835,9 @@ export default function SettingsSection() {
                               size="sm"
                               variant="ghost"
                               disabled={idx === 0}
-                              onClick={() => {
-                                const next = moveItem(pinnedReelIds, idx, -1);
-                                setConfig((prev) => ({ ...prev, pinnedReelIds: next, pinnedReelId: next[0] ?? null }));
-                              }}
+                              onClick={() =>
+                                updatePinsLive(pinnedPostIds, moveItem(pinnedReelIds, idx, -1), 'Pin order')
+                              }
                             >
                               ↑
                             </Button>
@@ -2148,20 +2845,22 @@ export default function SettingsSection() {
                               size="sm"
                               variant="ghost"
                               disabled={idx === pinnedReelIds.length - 1}
-                              onClick={() => {
-                                const next = moveItem(pinnedReelIds, idx, 1);
-                                setConfig((prev) => ({ ...prev, pinnedReelIds: next, pinnedReelId: next[0] ?? null }));
-                              }}
+                              onClick={() =>
+                                updatePinsLive(pinnedPostIds, moveItem(pinnedReelIds, idx, 1), 'Pin order')
+                              }
                             >
                               ↓
                             </Button>
                             <Button
                               size="sm"
                               variant="ghost"
-                              onClick={() => {
-                                const next = pinnedReelIds.filter((id) => id !== rid);
-                                setConfig((prev) => ({ ...prev, pinnedReelIds: next, pinnedReelId: next[0] ?? null }));
-                              }}
+                              onClick={() =>
+                                updatePinsLive(
+                                  pinnedPostIds,
+                                  pinnedReelIds.filter((id) => id !== rid),
+                                  'Removed pinned Reel',
+                                )
+                              }
                             >
                               <Icon name="close" size={14} />
                             </Button>

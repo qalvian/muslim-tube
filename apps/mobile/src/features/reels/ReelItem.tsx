@@ -14,6 +14,7 @@ interface ReelItemProps {
   shouldMountPlayer: boolean;
   isActive: boolean;
   preload: boolean;
+  preloadDelayMs?: number;
   muted: boolean;
   loopSingle: boolean;
   surfaceMode: SurfaceMode;
@@ -29,6 +30,7 @@ export function ReelItem({
   shouldMountPlayer,
   isActive,
   preload,
+  preloadDelayMs = 0,
   muted,
   loopSingle,
   surfaceMode,
@@ -150,6 +152,7 @@ export function ReelItem({
                 youtubeId={reel.youtubeId}
                 active={isActive && !pausedByUser}
                 preload={preload}
+                preloadDelayMs={preloadDelayMs}
                 muted={muted}
                 loopSingle={loopSingle}
                 mode={surfaceMode}

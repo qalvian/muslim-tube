@@ -1,6 +1,10 @@
 import type { RichParagraph, TextDirection } from './richText.js';
 import type {
+  BroadcastArtworkKey,
+  BroadcastButtonStyleKey,
   BroadcastFontKey,
+  BroadcastPatternKey,
+  FullScreenLayoutKey,
   MaintenanceDesignKey,
   PopupDesignKey,
   PromoSlideThemeKey,
@@ -76,6 +80,9 @@ export interface AppMaintenanceConfig {
   design?: MaintenanceDesignKey;
   font?: BroadcastFontKey;
   icon?: 'wrench' | 'sparkles' | 'crescent' | 'shield' | 'clock';
+  artwork?: BroadcastArtworkKey;
+  pattern?: BroadcastPatternKey;
+  buttonStyle?: BroadcastButtonStyleKey;
   showButton?: boolean;
   buttonLabel?: string;
   sparkle?: boolean;
@@ -90,6 +97,9 @@ export interface AppAnnouncementBanner {
   tone: 'info' | 'warning' | 'update' | 'success';
   design?: TopBannerDesignKey;
   font?: BroadcastFontKey;
+  artwork?: BroadcastArtworkKey;
+  pattern?: BroadcastPatternKey;
+  buttonStyle?: BroadcastButtonStyleKey;
   sparkle?: boolean;
   badgeLabel?: string;
   actionLabel?: string;
@@ -102,8 +112,11 @@ export interface AppPopupModal {
   kind: 'announcement' | 'maintenance_warning' | 'update' | 'welcome';
   design?: PopupDesignKey;
   font?: BroadcastFontKey;
-  badgeLabel?: string;
+  artwork?: BroadcastArtworkKey;
+  pattern?: BroadcastPatternKey;
+  buttonStyle?: BroadcastButtonStyleKey;
   sparkle?: boolean;
+  badgeLabel?: string;
   title: string;
   message: string;
   ctaLabel?: string;
@@ -119,6 +132,11 @@ export interface AppPromoSlide {
   badge?: string;
   theme: PromoSlideThemeKey;
   font?: BroadcastFontKey;
+  artwork?: BroadcastArtworkKey;
+  pattern?: BroadcastPatternKey;
+  buttonStyle?: BroadcastButtonStyleKey;
+  layout?: FullScreenLayoutKey;
+  highlights?: string[];
   sparkle?: boolean;
   actionLabel?: string;
   actionUrl?: string;

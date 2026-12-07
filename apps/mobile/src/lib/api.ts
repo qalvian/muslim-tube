@@ -52,7 +52,13 @@ export async function apiRequest<T>(
         body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       });
     } catch {
-      throw new ApiClientError(0, 'NETWORK_ERROR', 'No internet connection. Please try again.');
+      throw new ApiClientError(
+        0,
+        'NETWORK_ERROR',
+        navigator.onLine === false
+          ? 'No internet connection. Please try again.'
+          : 'Unable to reach MuslimTube server right now. Please try again.',
+      );
     }
   };
 

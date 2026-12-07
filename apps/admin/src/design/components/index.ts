@@ -12,3 +12,4 @@ export {
   CopyCodeChip,
   type QuickFilterOption,
 } from './UniversalSearchBar';
+export { BroadcastArtwork } from './BroadcastArtwork';

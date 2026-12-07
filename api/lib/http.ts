@@ -93,12 +93,23 @@ export function applyCors(req: VercelRequest, res: VercelResponse): boolean {
     .map((s) => s.trim().replace(/\/+$/, ''))
     .filter((s) => {
       if (!s) return false;
-      if (isRealProduction && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(s)) {
+      // Strip insecure http://localhost dev servers and arbitrary loopback ports in production,
+      // while keeping Capacitor's strict https://localhost WebView origin when explicitly whitelisted.
+      if (
+        isRealProduction &&
+        (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(s) ||
+          /^https:\/\/(localhost:\d+|127\.0\.0\.1(:\d+)?)$/i.test(s))
+      ) {
         return false;
       }
       return true;
     });
-  const effectiveAllowed = new Set<string>([...allowedOrigins, ...(publicBaseUrl ? [publicBaseUrl] : [])]);
+  const effectiveAllowed = new Set<string>([
+    ...allowedOrigins,
+    'https://localhost',
+    'capacitor://localhost',
+    ...(publicBaseUrl ? [publicBaseUrl] : []),
+  ]);
 
   res.setHeader('Vary', 'Origin');
   res.setHeader('X-Content-Type-Options', 'nosniff');

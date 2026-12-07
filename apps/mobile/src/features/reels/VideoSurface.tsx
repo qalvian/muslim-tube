@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { validateEnv } from '@/lib/env';
 import { loadYouTubeIframeApi, type YTPlayerInstance } from './youtubeApi';
@@ -18,6 +18,7 @@ interface VideoSurfaceProps {
   youtubeId: string;
   active: boolean;
   preload?: boolean;
+  preloadDelayMs?: number;
   muted: boolean;
   loopSingle?: boolean;
   mode: SurfaceMode;
@@ -44,7 +45,18 @@ function mapYtState(data: number): VideoPlaybackState {
 }
 
 export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(function VideoSurface(
-  { youtubeId, active, preload = false, muted, loopSingle = true, mode, onState, onReady, onError },
+  {
+    youtubeId,
+    active,
+    preload = false,
+    preloadDelayMs = 0,
+    muted,
+    loopSingle = true,
+    mode,
+    onState,
+    onReady,
+    onError,
+  },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -54,6 +66,8 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
   const readyRef = useRef(false);
   const activeRef = useRef(active);
   const preloadRef = useRef(preload);
+  const preloadDelayRef = useRef(preloadDelayMs);
+  const preloadTimerRef = useRef<number | null>(null);
   const mutedRef = useRef(muted);
   const loopSingleRef = useRef(loopSingle);
   const preloadingBufferRef = useRef(false);
@@ -61,8 +75,36 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
 
   activeRef.current = active;
   preloadRef.current = preload;
+  preloadDelayRef.current = preloadDelayMs;
   mutedRef.current = muted;
   loopSingleRef.current = loopSingle;
+
+  const clearPreloadTimer = useCallback(() => {
+    if (preloadTimerRef.current !== null) {
+      window.clearTimeout(preloadTimerRef.current);
+      preloadTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleSilentPreload = useCallback(
+    (player: YTPlayerInstance, id: string, delayMs: number) => {
+      clearPreloadTimer();
+      const run = () => {
+        if (activeRef.current || !preloadRef.current || loadedIdRef.current !== id) return;
+        if (preloadedIdRef.current === id) return;
+        preloadingBufferRef.current = true;
+        preloadedIdRef.current = id;
+        player.mute();
+        player.loadVideoById(id);
+      };
+      if (delayMs > 0) {
+        preloadTimerRef.current = window.setTimeout(run, delayMs);
+      } else {
+        run();
+      }
+    },
+    [clearPreloadTimer],
+  );
 
   const { env } = validateEnv();
   const hostedEmbedOrigin = env.publicBaseUrl || window.location.origin;
@@ -165,15 +207,14 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
                 // ignore attribute access errors
               }
               if (activeRef.current) {
+                clearPreloadTimer();
                 preloadingBufferRef.current = false;
                 if (mutedRef.current) target.mute();
                 else target.unMute();
                 target.playVideo();
               } else if (preloadRef.current && preloadedIdRef.current !== loadedIdRef.current) {
-                preloadingBufferRef.current = true;
-                preloadedIdRef.current = loadedIdRef.current;
-                target.mute();
-                target.loadVideoById(loadedIdRef.current);
+                target.cueVideoById(loadedIdRef.current);
+                scheduleSilentPreload(target, loadedIdRef.current, preloadDelayRef.current);
               } else {
                 target.cueVideoById(loadedIdRef.current);
               }
@@ -216,6 +257,7 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
     return () => {
       cancelled = true;
       readyRef.current = false;
+      clearPreloadTimer();
       try {
         ytPlayerRef.current?.destroy();
       } catch {
@@ -268,19 +310,19 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
       sendHostedCommand({ type: 'load', videoId: youtubeId, autoplay: active });
     } else if (ytPlayerRef.current) {
       if (active) {
+        clearPreloadTimer();
         if (muted) ytPlayerRef.current.mute();
         else ytPlayerRef.current.unMute();
         ytPlayerRef.current.loadVideoById(youtubeId);
       } else if (preload) {
-        preloadingBufferRef.current = true;
-        preloadedIdRef.current = youtubeId;
-        ytPlayerRef.current.mute();
-        ytPlayerRef.current.loadVideoById(youtubeId);
+        ytPlayerRef.current.cueVideoById(youtubeId);
+        scheduleSilentPreload(ytPlayerRef.current, youtubeId, preloadDelayMs);
       } else {
+        clearPreloadTimer();
         ytPlayerRef.current.cueVideoById(youtubeId);
       }
     }
-  }, [youtubeId, active, preload, muted, mode]);
+  }, [youtubeId, active, preload, preloadDelayMs, muted, mode, clearPreloadTimer, scheduleSilentPreload]);
 
   // React to active / preload / mute changes
   useEffect(() => {
@@ -290,21 +332,20 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
       sendHostedCommand({ type: active ? 'play' : 'pause' });
     } else if (ytPlayerRef.current) {
       if (active) {
+        clearPreloadTimer();
         preloadingBufferRef.current = false;
         if (muted) ytPlayerRef.current.mute();
         else ytPlayerRef.current.unMute();
         ytPlayerRef.current.playVideo();
       } else if (preload && preloadedIdRef.current !== loadedIdRef.current) {
-        preloadingBufferRef.current = true;
-        preloadedIdRef.current = loadedIdRef.current;
-        ytPlayerRef.current.mute();
-        ytPlayerRef.current.loadVideoById(loadedIdRef.current);
+        scheduleSilentPreload(ytPlayerRef.current, loadedIdRef.current, preloadDelayMs);
       } else if (!preload) {
+        clearPreloadTimer();
         preloadingBufferRef.current = false;
         ytPlayerRef.current.pauseVideo();
       }
     }
-  }, [active, preload, muted, mode]);
+  }, [active, preload, preloadDelayMs, muted, mode, clearPreloadTimer, scheduleSilentPreload]);
 
   if (mode === 'hosted-fallback') {
     return (

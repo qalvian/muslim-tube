@@ -20,7 +20,6 @@ import { getMockPostById } from '@/lib/devPreview';
 import { isDevPreviewEnabled } from '@/lib/env';
 import { getFirebaseDb } from '@/lib/firebase';
 import { haptics } from '@/lib/haptics';
-import { getPerfTier } from '@/lib/performance';
 import { dispatchTopBackHandler, useDialog } from '@/overlays';
 import { ErrorBoundary } from './ErrorBoundary';
 import './shell.css';
@@ -57,17 +56,15 @@ export function Shell() {
   const swipeGestureRef = useRef<{ x: number; y: number; ts: number; blocked: boolean } | null>(null);
   const { alert, toast, dismissTopOverlay } = useDialog();
 
-  // Warm Reels feed & first 2-3 players shortly after Home loads so tapping/swiping Reels is instant
+  // Warm Reels feed & first 4-5 players in background shortly after Home opens so tapping/swiping Reels is instant
   useEffect(() => {
     if (reelsEverOpened) return;
-    const tier = getPerfTier();
-    if (tier === 'low') return;
     const navConn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
     if (navConn?.saveData) return;
 
     const timer = window.setTimeout(() => {
       setReelsEverOpened(true);
-    }, 850);
+    }, 320);
     return () => window.clearTimeout(timer);
   }, [reelsEverOpened]);
 
