@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --port 5174",
     "build": "tsc -b && vite build",
+    "build:web": "tsc -b && vite build --base=/admin/ --outDir=dist/admin",
     "preview": "vite preview --port 4174",
     "typecheck": "tsc -b --noEmit",
     "cap:sync": "npm run build && npx cap sync android",

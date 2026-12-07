@@ -1,20 +1,54 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "npm run build:mobile",
-  "outputDirectory": "apps/mobile/dist",
-  "functions": {
-    "api/**/*.ts": {
-      "maxDuration": 10
+  "services": {
+    "api": {
+      "root": "api",
+      "entrypoint": "index.ts"
+    },
+    "admin": {
+      "root": "apps/admin",
+      "framework": "vite",
+      "buildCommand": "npm run build:web",
+      "outputDirectory": "dist"
+    },
+    "mobile": {
+      "root": "apps/mobile",
+      "framework": "vite",
+      "buildCommand": "npm run build",
+      "outputDirectory": "dist"
     }
   },
+  "redirects": [
+    {
+      "source": "/admin",
+      "destination": "/admin/",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
-      "source": "/p/:id",
-      "destination": "/api/share?id=:id"
+      "source": "/api/(.*)",
+      "destination": {
+        "service": "api"
+      }
     },
     {
-      "source": "/((?!api/|p/|embed\\.html|\\.well-known/|assets/).*)",
-      "destination": "/index.html"
+      "source": "/p/(.*)",
+      "destination": {
+        "service": "api"
+      }
+    },
+    {
+      "source": "/admin/(.*)",
+      "destination": {
+        "service": "admin"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "mobile"
+      }
     }
   ],
   "headers": [
@@ -28,7 +62,25 @@
       ]
     },
     {
+      "source": "/admin/assets/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
       "source": "/sw.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, max-age=0, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/admin/sw.js",
       "headers": [
         {
           "key": "Cache-Control",
@@ -58,7 +110,7 @@
       ]
     },
     {
-      "source": "/((?!embed\\.html|api/|p/|sw\\.js|assets/).*)",
+      "source": "/((?!embed\\.html|api/|p/|sw\\.js|admin/sw\\.js|assets/|admin/assets/).*)",
       "headers": [
         {
           "key": "X-Content-Type-Options",

@@ -21,7 +21,11 @@ self.addEventListener('fetch', (event) => {
   if (request.headers.has('authorization') || request.headers.has('x-admin-2fa')) return;
 
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || !url.pathname.startsWith('/assets/')) {
+  if (
+    url.protocol !== 'https:' ||
+    url.origin !== self.location.origin ||
+    !url.pathname.includes('/assets/')
+  ) {
     return;
   }
 
@@ -31,7 +35,7 @@ self.addEventListener('fetch', (event) => {
       const cached = await cache.match(request);
       if (cached) return cached;
       const res = await fetch(request);
-      if (res && res.ok) {
+      if (res && res.status === 200) {
         void cache.put(request, res.clone());
       }
       return res;

@@ -51,6 +51,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (isBypassRequest(request, url)) return;
 
+  if (url.protocol !== 'https:') return;
+
   // Read-only public CDN images (Cloudinary / YouTube thumbnails): stale-while-revalidate
   if (url.hostname === 'res.cloudinary.com' || url.hostname === 'i.ytimg.com') {
     event.respondWith(
@@ -58,7 +60,7 @@ self.addEventListener('fetch', (event) => {
         const cached = await cache.match(request);
         const networkPromise = fetch(request)
           .then((res) => {
-            if (res && res.ok && (res.type === 'basic' || res.type === 'cors')) {
+            if (res && res.status === 200 && (res.type === 'basic' || res.type === 'cors')) {
               void cache.put(request, res.clone()).then(() => trimCache(MEDIA_CACHE, MAX_MEDIA_ENTRIES));
             }
             return res;
@@ -77,7 +79,7 @@ self.addEventListener('fetch', (event) => {
         const cached = await cache.match(request);
         if (cached) return cached;
         const res = await fetch(request);
-        if (res && res.ok) {
+        if (res && res.status === 200) {
           void cache.put(request, res.clone());
         }
         return res;
