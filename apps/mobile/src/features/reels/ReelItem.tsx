@@ -14,11 +14,12 @@ interface ReelItemProps {
   shouldMountPlayer: boolean;
   isActive: boolean;
   preload: boolean;
-  preloadDelayMs?: number;
+  targetBufferFraction?: number;
   muted: boolean;
   loopSingle: boolean;
   surfaceMode: SurfaceMode;
   onEnded: (slotIndex: number) => void;
+  onPreloadComplete?: (youtubeId: string) => void;
   onReport: (reel: ReelRecord) => void;
   onPlaybackError: (reel: ReelRecord, code: number) => void;
 }
@@ -30,11 +31,12 @@ export function ReelItem({
   shouldMountPlayer,
   isActive,
   preload,
-  preloadDelayMs = 0,
+  targetBufferFraction = 0.35,
   muted,
   loopSingle,
   surfaceMode,
   onEnded,
+  onPreloadComplete,
   onReport,
   onPlaybackError,
 }: ReelItemProps) {
@@ -152,11 +154,12 @@ export function ReelItem({
                 youtubeId={reel.youtubeId}
                 active={isActive && !pausedByUser}
                 preload={preload}
-                preloadDelayMs={preloadDelayMs}
+                targetBufferFraction={targetBufferFraction}
                 muted={muted}
                 loopSingle={loopSingle}
                 mode={surfaceMode}
                 onState={handleState}
+                onPreloadComplete={onPreloadComplete}
                 onError={handleError}
               />
             </div>

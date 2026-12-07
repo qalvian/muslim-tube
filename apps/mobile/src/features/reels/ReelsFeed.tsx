@@ -30,7 +30,7 @@ import { resolveAuthorBadgeRole, useStaffBadges } from '@/lib/staffBadges';
 import { trackCost } from '@/lib/perfCostTracker';
 import { useDialog } from '@/overlays';
 import { ReelItem } from './ReelItem';
-import type { SurfaceMode } from './VideoSurface';
+import { pauseAllReelPlayers, type SurfaceMode } from './VideoSurface';
 import './reels.css';
 
 interface ReelsFeedProps {
@@ -55,6 +55,7 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
   const [appForeground, setAppForeground] = useState(true);
   const [surfaceMode, setSurfaceMode] = useState<SurfaceMode>('direct');
   const [endNoticeVisible, setEndNoticeVisible] = useState(false);
+  const [settledPreloadIds, setSettledPreloadIds] = useState<Set<string>>(() => new Set());
 
   const containerRef = useRef<HTMLDivElement>(null);
   const lastDocRef = useRef<QueryDocumentSnapshot | null>(null);
@@ -306,36 +307,106 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
     }, 2800);
   }, []);
 
-  // Debounced IntersectionObserver (threshold 0.65) to track active snap slot cleanly
+  // Pause & mute every Reel player immediately whenever leaving Reels tab or backgrounding app
+  useEffect(() => {
+    if (!isTabActive || !appForeground) {
+      pauseAllReelPlayers();
+    }
+  }, [appForeground, isTabActive]);
+
+  // Cleanup all players on unmount
+  useEffect(() => () => pauseAllReelPlayers(), []);
+
+  const handlePreloadComplete = useCallback((youtubeId: string) => {
+    setSettledPreloadIds((prev) => {
+      if (prev.has(youtubeId)) return prev;
+      const next = new Set(prev);
+      if (next.size > 40) {
+        const first = next.values().next().value;
+        if (first) next.delete(first);
+      }
+      next.add(youtubeId);
+      return next;
+    });
+  }, []);
+
+  // Priority-ordered preload selection: only the highest-priority non-settled slot buffers at a time,
+  // guaranteeing Next Reel (+1) gets 50% first, then +2 (32%), then +3/+4/+5 (25%).
+  const prewarmDepth = perfTier === 'low' ? 3 : 5;
+  const activePreloadSlotIdx = useMemo(() => {
+    if (!appForeground || slots.length === 0) return -1;
+    const candidates: number[] = [];
+    if (isTabActive) {
+      for (let offset = 1; offset <= prewarmDepth; offset++) {
+        const idx = activeSlot + offset;
+        if (idx < slots.length) candidates.push(idx);
+      }
+    } else {
+      for (let idx = 0; idx < Math.min(prewarmDepth, slots.length); idx++) {
+        candidates.push(idx);
+      }
+    }
+    for (const idx of candidates) {
+      const slot = slots[idx];
+      if (slot && !settledPreloadIds.has(slot.reel.id) && !settledPreloadIds.has(slot.reel.youtubeId)) {
+        return idx;
+      }
+    }
+    return -1;
+  }, [activeSlot, appForeground, isTabActive, prewarmDepth, settledPreloadIds, slots]);
+
+  // Safety watchdog so a stalled preload slot never blocks lower-priority preloads
+  useEffect(() => {
+    if (activePreloadSlotIdx < 0) return;
+    const slot = slots[activePreloadSlotIdx];
+    if (!slot) return;
+    const timer = window.setTimeout(() => {
+      handlePreloadComplete(slot.reel.youtubeId);
+    }, 2800);
+    return () => window.clearTimeout(timer);
+  }, [activePreloadSlotIdx, handlePreloadComplete, slots]);
+
+  // Fast snap tracker combining IntersectionObserver + scroll settle fallback
   useEffect(() => {
     const root = containerRef.current;
     if (!root || slots.length === 0) return;
 
+    const commitSlot = (idx: number) => {
+      if (idx < 0 || idx >= slots.length) return;
+      if (debounceTimer.current !== null) {
+        window.clearTimeout(debounceTimer.current);
+      }
+      debounceTimer.current = window.setTimeout(() => {
+        setActiveSlot((prev) => (prev === idx ? prev : idx));
+      }, 16);
+    };
+
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting && entry.intersectionRatio >= 0.65) {
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.55) {
             const rawIdx = (entry.target as HTMLElement).dataset.reelIndex;
             const idx = rawIdx ? Number.parseInt(rawIdx, 10) : -1;
-            if (idx >= 0) {
-              if (debounceTimer.current !== null) {
-                window.clearTimeout(debounceTimer.current);
-              }
-              debounceTimer.current = window.setTimeout(() => {
-                setActiveSlot(idx);
-              }, 55);
-            }
+            if (idx >= 0) commitSlot(idx);
           }
         }
       },
-      { root, threshold: 0.65 },
+      { root, threshold: [0.55, 0.75] },
     );
+
+    const onScrollSettle = () => {
+      if (root.clientHeight <= 0) return;
+      const idx = Math.round(root.scrollTop / root.clientHeight);
+      if (idx >= 0 && idx < slots.length) commitSlot(idx);
+    };
+    root.addEventListener('scrollend', onScrollSettle, { passive: true });
 
     const slotEls = root.querySelectorAll<HTMLElement>('[data-reel-index]');
     slotEls.forEach((slot) => observer.observe(slot));
 
     return () => {
       observer.disconnect();
+      root.removeEventListener('scrollend', onScrollSettle);
       if (debounceTimer.current !== null) {
         window.clearTimeout(debounceTimer.current);
       }
@@ -635,25 +706,17 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
       </AnimatePresence>
 
       {slots.map((slot, slotIdx) => {
-        const prewarmDepth = perfTier === 'low' ? 3 : 5;
         const forwardWindow = perfTier === 'low' ? Math.max(3, mountWindow) : 5;
         const backWindow = perfTier === 'low' ? 1 : 2;
         const isLastRealNearWrap = hasRingClone && activeSlot >= visibleReels.length - 1 && slotIdx === 0;
-        const keepTopWarm = activeSlot <= 4 && slotIdx < prewarmDepth;
         const inWindow =
-          keepTopWarm ||
           (!isTabActive && slotIdx < prewarmDepth) ||
           (slotIdx >= activeSlot - backWindow && slotIdx <= activeSlot + forwardWindow) ||
           (mountWindow > 0 && isLastRealNearWrap);
         const isActive = isTabActive && appForeground && slotIdx === activeSlot;
-        const preloadNext =
-          appForeground &&
-          !isActive &&
-          (isTabActive
-            ? (slotIdx > activeSlot && slotIdx <= activeSlot + prewarmDepth) || keepTopWarm
-            : slotIdx < prewarmDepth);
-        const preloadDistance = isTabActive ? Math.max(0, slotIdx - activeSlot) : slotIdx;
-        const preloadDelayMs = preloadNext ? Math.min(4, preloadDistance) * 180 : 0;
+        const preloadNext = !isActive && slotIdx === activePreloadSlotIdx;
+        const preloadRank = isTabActive ? slotIdx - activeSlot : slotIdx + 1;
+        const targetBufferFraction = preloadRank <= 1 ? 0.5 : preloadRank === 2 ? 0.32 : 0.25;
         // Loop current reel unless it's the final real reel in a ring (so finishing advances 1 slot to ring clone)
         const loopCurrent = !(hasRingClone && slotIdx === visibleReels.length - 1);
 
@@ -666,11 +729,12 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
             shouldMountPlayer={inWindow}
             isActive={isActive}
             preload={preloadNext}
-            preloadDelayMs={preloadDelayMs}
+            targetBufferFraction={targetBufferFraction}
             muted={false}
             loopSingle={loopCurrent}
             surfaceMode={surfaceMode}
             onEnded={handleReelEnded}
+            onPreloadComplete={handlePreloadComplete}
             onReport={(item) => void handleReportReel(item)}
             onPlaybackError={handlePlaybackError}
           />

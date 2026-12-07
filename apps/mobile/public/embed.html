@@ -69,6 +69,8 @@
           } catch (e) {}
         }
 
+        var isPausedByParent = true;
+
         function createPlayer(videoId) {
           if (!window.YT || !window.YT.Player) return;
           if (player) {
@@ -104,10 +106,12 @@
               },
               onStateChange: function (e) {
                 if (e.data === window.YT.PlayerState.ENDED) {
-                  try {
-                    player.seekTo(0, true);
-                    player.playVideo();
-                  } catch (err) {}
+                  if (pendingPlay && !isPausedByParent) {
+                    try {
+                      player.seekTo(0, true);
+                      player.playVideo();
+                    } catch (err) {}
+                  }
                 }
                 post('state', { state: e.data });
               },
@@ -136,6 +140,7 @@
           if (!msg || typeof msg !== 'object' || msg.target !== 'muslimtube-embed') return;
           if (msg.type === 'load' && typeof msg.videoId === 'string' && VIDEO_ID_RE.test(msg.videoId)) {
             pendingPlay = Boolean(msg.autoplay);
+            isPausedByParent = !pendingPlay;
             if (window.YT && window.YT.Player) {
               if (!player) createPlayer(msg.videoId);
               else if (ready) {
@@ -145,12 +150,14 @@
             } else {
               pendingLoad = msg.videoId;
             }
-          } else if (msg.type === 'play' && player && ready) {
+          } else if (msg.type === 'play') {
             pendingPlay = true;
-            player.playVideo();
-          } else if (msg.type === 'pause' && player && ready) {
+            isPausedByParent = false;
+            if (player && ready) player.playVideo();
+          } else if (msg.type === 'pause') {
             pendingPlay = false;
-            player.pauseVideo();
+            isPausedByParent = true;
+            if (player && ready) player.pauseVideo();
           } else if (msg.type === 'mute' && player && ready) {
             player.mute();
           } else if (msg.type === 'unmute' && player && ready) {

@@ -7,6 +7,10 @@ export interface YTPlayerInstance {
   seekTo: (seconds: number, allowSeekAhead: boolean) => void;
   loadVideoById: (videoId: string) => void;
   cueVideoById: (videoId: string) => void;
+  getVideoLoadedFraction?: () => number;
+  getPlayerState?: () => number;
+  setPlaybackQuality?: (suggestedQuality: string) => void;
+  getPlaybackQuality?: () => string;
   destroy: () => void;
   getIframe: () => HTMLIFrameElement;
 }

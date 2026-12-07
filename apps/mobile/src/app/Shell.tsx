@@ -312,7 +312,7 @@ export function Shell() {
           {reelsEverOpened ? (
             <ErrorBoundary name="Reels">
               <Suspense fallback={null}>
-                <ReelsFeed isTabActive={activeTab === 'reels'} />
+                <ReelsFeed isTabActive={activeTab === 'reels' && !uploadOpen && !deepLinkPost} />
               </Suspense>
             </ErrorBoundary>
           ) : null}

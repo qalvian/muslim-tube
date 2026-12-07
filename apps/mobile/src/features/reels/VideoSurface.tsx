@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { validateEnv } from '@/lib/env';
+import { getPerfTier } from '@/lib/performance';
 import { loadYouTubeIframeApi, type YTPlayerInstance } from './youtubeApi';
 
 export type SurfaceMode = 'direct' | 'hosted-fallback';
@@ -18,13 +19,32 @@ interface VideoSurfaceProps {
   youtubeId: string;
   active: boolean;
   preload?: boolean;
-  preloadDelayMs?: number;
+  targetBufferFraction?: number;
   muted: boolean;
   loopSingle?: boolean;
   mode: SurfaceMode;
   onState: (state: VideoPlaybackState) => void;
   onReady?: () => void;
+  onPreloadComplete?: (youtubeId: string) => void;
   onError: (code: number) => void;
+}
+
+// Strict single-active player registry so two Reels can NEVER play audio/video simultaneously
+let nextSurfaceInstanceId = 1;
+const surfaceControllers = new Map<number, { isActive: () => boolean; forceStop: () => void }>();
+
+export function pauseAllReelPlayers(): void {
+  surfaceControllers.forEach((ctrl) => {
+    ctrl.forceStop();
+  });
+}
+
+function claimExclusivePlayback(ownerId: number): void {
+  surfaceControllers.forEach((ctrl, id) => {
+    if (id !== ownerId && !ctrl.isActive()) {
+      ctrl.forceStop();
+    }
+  });
 }
 
 function mapYtState(data: number): VideoPlaybackState {
@@ -44,21 +64,40 @@ function mapYtState(data: number): VideoPlaybackState {
   }
 }
 
+function getInitialQualityHint(): string {
+  const tier = getPerfTier();
+  if (tier === 'low') return 'medium'; // 360p fast start on low-end
+  if (tier === 'mid') return 'large'; // 480p smooth start on mid
+  return 'large'; // 480p fast start -> steps up to 720p/1080p once stable
+}
+
+function getUpgradeQualityHint(): string | null {
+  const tier = getPerfTier();
+  const navConn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  if (tier === 'low' || navConn?.saveData) return null;
+  return tier === 'high' ? 'hd1080' : 'hd720';
+}
+
 export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(function VideoSurface(
   {
     youtubeId,
     active,
     preload = false,
-    preloadDelayMs = 0,
+    targetBufferFraction = 0.35,
     muted,
     loopSingle = true,
     mode,
     onState,
     onReady,
+    onPreloadComplete,
     onError,
   },
   ref,
 ) {
+  const instanceIdRef = useRef<number | null>(null);
+  if (instanceIdRef.current === null) {
+    instanceIdRef.current = nextSurfaceInstanceId++;
+  }
   const containerRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
@@ -66,54 +105,162 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
   const readyRef = useRef(false);
   const activeRef = useRef(active);
   const preloadRef = useRef(preload);
-  const preloadDelayRef = useRef(preloadDelayMs);
-  const preloadTimerRef = useRef<number | null>(null);
+  const targetFracRef = useRef(targetBufferFraction);
   const mutedRef = useRef(muted);
   const loopSingleRef = useRef(loopSingle);
   const preloadingBufferRef = useRef(false);
   const preloadedIdRef = useRef<string | null>(null);
+  const preloadMonitorRef = useRef<number | null>(null);
+  const hdUpgradeTimerRef = useRef<number | null>(null);
+  const onPreloadCompleteRef = useRef(onPreloadComplete);
 
   activeRef.current = active;
   preloadRef.current = preload;
-  preloadDelayRef.current = preloadDelayMs;
+  targetFracRef.current = targetBufferFraction;
   mutedRef.current = muted;
   loopSingleRef.current = loopSingle;
-
-  const clearPreloadTimer = useCallback(() => {
-    if (preloadTimerRef.current !== null) {
-      window.clearTimeout(preloadTimerRef.current);
-      preloadTimerRef.current = null;
-    }
-  }, []);
-
-  const scheduleSilentPreload = useCallback(
-    (player: YTPlayerInstance, id: string, delayMs: number) => {
-      clearPreloadTimer();
-      const run = () => {
-        if (activeRef.current || !preloadRef.current || loadedIdRef.current !== id) return;
-        if (preloadedIdRef.current === id) return;
-        preloadingBufferRef.current = true;
-        preloadedIdRef.current = id;
-        player.mute();
-        player.loadVideoById(id);
-      };
-      if (delayMs > 0) {
-        preloadTimerRef.current = window.setTimeout(run, delayMs);
-      } else {
-        run();
-      }
-    },
-    [clearPreloadTimer],
-  );
+  onPreloadCompleteRef.current = onPreloadComplete;
 
   const { env } = validateEnv();
   const hostedEmbedOrigin = env.publicBaseUrl || window.location.origin;
 
-  const sendHostedCommand = (payload: Record<string, unknown>) => {
+  const sendHostedCommand = useCallback((payload: Record<string, unknown>) => {
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
     win.postMessage({ target: 'muslimtube-embed', ...payload }, '*');
-  };
+  }, []);
+
+  const clearPreloadMonitor = useCallback(() => {
+    if (preloadMonitorRef.current !== null) {
+      window.clearInterval(preloadMonitorRef.current);
+      preloadMonitorRef.current = null;
+    }
+  }, []);
+
+  const clearHdUpgradeTimer = useCallback(() => {
+    if (hdUpgradeTimerRef.current !== null) {
+      window.clearTimeout(hdUpgradeTimerRef.current);
+      hdUpgradeTimerRef.current = null;
+    }
+  }, []);
+
+  const finishSilentPreload = useCallback(
+    (player: YTPlayerInstance, vidId: string) => {
+      clearPreloadMonitor();
+      preloadingBufferRef.current = false;
+      preloadedIdRef.current = vidId;
+      if (!activeRef.current) {
+        try {
+          player.mute();
+          player.pauseVideo();
+          player.seekTo(0, true);
+        } catch {
+          // ignore
+        }
+      }
+      onPreloadCompleteRef.current?.(vidId);
+    },
+    [clearPreloadMonitor],
+  );
+
+  const forceStopPlayer = useCallback(() => {
+    clearPreloadMonitor();
+    clearHdUpgradeTimer();
+    preloadingBufferRef.current = false;
+    if (mode === 'hosted-fallback') {
+      sendHostedCommand({ type: 'mute' });
+      sendHostedCommand({ type: 'pause' });
+      return;
+    }
+    const player = ytPlayerRef.current;
+    if (player && readyRef.current) {
+      try {
+        player.mute();
+        player.pauseVideo();
+      } catch {
+        // ignore
+      }
+    }
+  }, [clearHdUpgradeTimer, clearPreloadMonitor, mode, sendHostedCommand]);
+
+  // Register in global exclusive playback registry
+  useEffect(() => {
+    const id = instanceIdRef.current!;
+    surfaceControllers.set(id, {
+      isActive: () => activeRef.current,
+      forceStop: forceStopPlayer,
+    });
+    return () => {
+      surfaceControllers.delete(id);
+    };
+  }, [forceStopPlayer]);
+
+  const startSilentPreload = useCallback(
+    (player: YTPlayerInstance, vidId: string) => {
+      if (activeRef.current || !preloadRef.current || loadedIdRef.current !== vidId) return;
+      if (preloadedIdRef.current === vidId) {
+        onPreloadCompleteRef.current?.(vidId);
+        return;
+      }
+
+      clearPreloadMonitor();
+      preloadingBufferRef.current = true;
+      const startedAt = Date.now();
+      let hasSeenPlayOrBuffer = false;
+
+      try {
+        player.setPlaybackQuality?.(getInitialQualityHint());
+        player.mute();
+        player.loadVideoById(vidId);
+      } catch {
+        preloadingBufferRef.current = false;
+        onPreloadCompleteRef.current?.(vidId);
+        return;
+      }
+
+      preloadMonitorRef.current = window.setInterval(() => {
+        if (activeRef.current || !preloadRef.current || loadedIdRef.current !== vidId) {
+          clearPreloadMonitor();
+          preloadingBufferRef.current = false;
+          return;
+        }
+        const elapsed = Date.now() - startedAt;
+        let frac = 0;
+        let ytState = -1;
+        try {
+          frac = player.getVideoLoadedFraction?.() ?? 0;
+          ytState = player.getPlayerState?.() ?? -1;
+        } catch {
+          // ignore
+        }
+        if (ytState === 1 || ytState === 3) {
+          hasSeenPlayOrBuffer = true;
+        }
+        // Complete cleanly once 25%-50% buffered, or after 2.1s safe time budget
+        if (frac >= targetFracRef.current || (hasSeenPlayOrBuffer && elapsed >= 1500) || elapsed >= 2200) {
+          finishSilentPreload(player, vidId);
+        }
+      }, 220);
+    },
+    [clearPreloadMonitor, finishSilentPreload],
+  );
+
+  const scheduleGradualHdUpgrade = useCallback(
+    (player: YTPlayerInstance) => {
+      clearHdUpgradeTimer();
+      const targetQuality = getUpgradeQualityHint();
+      if (!targetQuality) return;
+      hdUpgradeTimerRef.current = window.setTimeout(() => {
+        if (!activeRef.current || !readyRef.current) return;
+        try {
+          player.setPlaybackQuality?.(targetQuality);
+        } catch {
+          // ignore
+        }
+      }, 1800);
+    },
+    [clearHdUpgradeTimer],
+  );
 
   useImperativeHandle(ref, () => ({
     play() {
@@ -206,32 +353,72 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
               } catch {
                 // ignore attribute access errors
               }
+              try {
+                target.setPlaybackQuality?.(getInitialQualityHint());
+              } catch {
+                // ignore
+              }
               if (activeRef.current) {
-                clearPreloadTimer();
+                claimExclusivePlayback(instanceIdRef.current!);
+                clearPreloadMonitor();
                 preloadingBufferRef.current = false;
                 if (mutedRef.current) target.mute();
                 else target.unMute();
                 target.playVideo();
+                scheduleGradualHdUpgrade(target);
               } else if (preloadRef.current && preloadedIdRef.current !== loadedIdRef.current) {
                 target.cueVideoById(loadedIdRef.current);
-                scheduleSilentPreload(target, loadedIdRef.current, preloadDelayRef.current);
+                startSilentPreload(target, loadedIdRef.current);
               } else {
+                target.mute();
                 target.cueVideoById(loadedIdRef.current);
               }
               onReady?.();
             },
             onStateChange: ({ target, data }) => {
               if (cancelled) return;
-              // Finish silent pre-buffering cleanly at 0:00 once playback pipeline initializes
+
+              // Silent background preloader: stay muted and pause gently as soon as target fraction (25-50%) buffers
               if (!activeRef.current && preloadingBufferRef.current) {
+                try {
+                  target.mute();
+                } catch {
+                  // ignore
+                }
                 if (data === YT.PlayerState.PLAYING) {
-                  preloadingBufferRef.current = false;
-                  target.pauseVideo();
-                  target.seekTo(0, true);
+                  let frac = 0;
+                  try {
+                    frac = target.getVideoLoadedFraction?.() ?? 0;
+                  } catch {
+                    // ignore
+                  }
+                  if (frac >= targetFracRef.current) {
+                    finishSilentPreload(target, loadedIdRef.current);
+                  }
                 }
                 return;
               }
-              if (data === YT.PlayerState.ENDED) {
+
+              // Ironclad inactive guard: if an inactive player ever tries to play/buffer, stop & mute immediately!
+              if (!activeRef.current) {
+                if (data === YT.PlayerState.PLAYING || data === YT.PlayerState.BUFFERING) {
+                  clearPreloadMonitor();
+                  clearHdUpgradeTimer();
+                  try {
+                    target.mute();
+                    target.pauseVideo();
+                  } catch {
+                    // ignore
+                  }
+                }
+                return;
+              }
+
+              if (data === YT.PlayerState.PLAYING) {
+                scheduleGradualHdUpgrade(target);
+              } else if (data === YT.PlayerState.BUFFERING) {
+                clearHdUpgradeTimer();
+              } else if (data === YT.PlayerState.ENDED) {
                 if (loopSingleRef.current) {
                   target.seekTo(0, true);
                   target.playVideo();
@@ -243,6 +430,12 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
             },
             onError: ({ data }) => {
               if (cancelled) return;
+              if (!activeRef.current && preloadingBufferRef.current) {
+                clearPreloadMonitor();
+                preloadingBufferRef.current = false;
+                preloadedIdRef.current = loadedIdRef.current;
+                onPreloadCompleteRef.current?.(loadedIdRef.current);
+              }
               onError(data);
             },
           },
@@ -257,7 +450,8 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
     return () => {
       cancelled = true;
       readyRef.current = false;
-      clearPreloadTimer();
+      clearPreloadMonitor();
+      clearHdUpgradeTimer();
       try {
         ytPlayerRef.current?.destroy();
       } catch {
@@ -287,8 +481,14 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
         readyRef.current = true;
         sendHostedCommand({ type: mutedRef.current ? 'mute' : 'unmute' });
         if (activeRef.current) sendHostedCommand({ type: 'play' });
+        else sendHostedCommand({ type: 'pause' });
         onReady?.();
       } else if (msg.type === 'state' && typeof msg.state === 'number') {
+        if (!activeRef.current && (msg.state === 1 || msg.state === 3)) {
+          sendHostedCommand({ type: 'mute' });
+          sendHostedCommand({ type: 'pause' });
+          return;
+        }
         onState(mapYtState(msg.state));
       } else if (msg.type === 'error') {
         onError(typeof msg.code === 'number' ? msg.code : 153);
@@ -297,7 +497,7 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
 
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [mode, onError, onReady, onState]);
+  }, [mode, onError, onReady, onState, sendHostedCommand]);
 
   // Recycle videoId on existing player
   useEffect(() => {
@@ -305,47 +505,102 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
     loadedIdRef.current = youtubeId;
     preloadedIdRef.current = null;
     preloadingBufferRef.current = false;
+    clearPreloadMonitor();
+    clearHdUpgradeTimer();
     if (!readyRef.current) return;
     if (mode === 'hosted-fallback') {
       sendHostedCommand({ type: 'load', videoId: youtubeId, autoplay: active });
     } else if (ytPlayerRef.current) {
+      try {
+        ytPlayerRef.current.setPlaybackQuality?.(getInitialQualityHint());
+      } catch {
+        // ignore
+      }
       if (active) {
-        clearPreloadTimer();
+        claimExclusivePlayback(instanceIdRef.current!);
         if (muted) ytPlayerRef.current.mute();
         else ytPlayerRef.current.unMute();
         ytPlayerRef.current.loadVideoById(youtubeId);
+        scheduleGradualHdUpgrade(ytPlayerRef.current);
       } else if (preload) {
         ytPlayerRef.current.cueVideoById(youtubeId);
-        scheduleSilentPreload(ytPlayerRef.current, youtubeId, preloadDelayMs);
+        startSilentPreload(ytPlayerRef.current, youtubeId);
       } else {
-        clearPreloadTimer();
+        ytPlayerRef.current.mute();
         ytPlayerRef.current.cueVideoById(youtubeId);
       }
     }
-  }, [youtubeId, active, preload, preloadDelayMs, muted, mode, clearPreloadTimer, scheduleSilentPreload]);
+  }, [
+    youtubeId,
+    active,
+    preload,
+    muted,
+    mode,
+    clearPreloadMonitor,
+    clearHdUpgradeTimer,
+    scheduleGradualHdUpgrade,
+    startSilentPreload,
+    sendHostedCommand,
+  ]);
 
-  // React to active / preload / mute changes
+  // React to active / preload / mute changes strictly
   useEffect(() => {
     if (!readyRef.current) return;
     if (mode === 'hosted-fallback') {
-      sendHostedCommand({ type: muted ? 'mute' : 'unmute' });
-      sendHostedCommand({ type: active ? 'play' : 'pause' });
-    } else if (ytPlayerRef.current) {
       if (active) {
-        clearPreloadTimer();
+        claimExclusivePlayback(instanceIdRef.current!);
+        sendHostedCommand({ type: muted ? 'mute' : 'unmute' });
+        sendHostedCommand({ type: 'play' });
+      } else {
+        sendHostedCommand({ type: 'mute' });
+        sendHostedCommand({ type: 'pause' });
+      }
+      return;
+    }
+
+    const player = ytPlayerRef.current;
+    if (!player) return;
+
+    if (active) {
+      claimExclusivePlayback(instanceIdRef.current!);
+      clearPreloadMonitor();
+      preloadingBufferRef.current = false;
+      try {
+        player.setPlaybackQuality?.(getInitialQualityHint());
+      } catch {
+        // ignore
+      }
+      if (muted) player.mute();
+      else player.unMute();
+      player.playVideo();
+      scheduleGradualHdUpgrade(player);
+    } else {
+      // Becoming inactive ALWAYS stops audio/playback first!
+      clearHdUpgradeTimer();
+      if (preload && preloadedIdRef.current !== loadedIdRef.current) {
+        startSilentPreload(player, loadedIdRef.current);
+      } else {
+        clearPreloadMonitor();
         preloadingBufferRef.current = false;
-        if (muted) ytPlayerRef.current.mute();
-        else ytPlayerRef.current.unMute();
-        ytPlayerRef.current.playVideo();
-      } else if (preload && preloadedIdRef.current !== loadedIdRef.current) {
-        scheduleSilentPreload(ytPlayerRef.current, loadedIdRef.current, preloadDelayMs);
-      } else if (!preload) {
-        clearPreloadTimer();
-        preloadingBufferRef.current = false;
-        ytPlayerRef.current.pauseVideo();
+        try {
+          player.mute();
+          player.pauseVideo();
+        } catch {
+          // ignore
+        }
       }
     }
-  }, [active, preload, preloadDelayMs, muted, mode, clearPreloadTimer, scheduleSilentPreload]);
+  }, [
+    active,
+    preload,
+    muted,
+    mode,
+    clearPreloadMonitor,
+    clearHdUpgradeTimer,
+    scheduleGradualHdUpgrade,
+    startSilentPreload,
+    sendHostedCommand,
+  ]);
 
   if (mode === 'hosted-fallback') {
     return (
