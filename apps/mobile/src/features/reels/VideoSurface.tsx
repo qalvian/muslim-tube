@@ -299,7 +299,8 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
         preloadedIdRef.current = loadedIdRef.current;
         ytPlayerRef.current.mute();
         ytPlayerRef.current.loadVideoById(loadedIdRef.current);
-      } else {
+      } else if (!preload) {
+        preloadingBufferRef.current = false;
         ytPlayerRef.current.pauseVideo();
       }
     }

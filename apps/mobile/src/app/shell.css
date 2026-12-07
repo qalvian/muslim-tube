@@ -162,11 +162,15 @@
   bottom: 0;
   z-index: 40;
   padding-inline: 16px;
-  padding-top: 26px;
-  padding-bottom: calc(12px + var(--sab));
+  padding-top: 20px;
+  padding-bottom: calc(6px + var(--sab));
   display: flex;
   justify-content: center;
   pointer-events: none;
+}
+
+.mt-nav-wrap--reels {
+  padding-top: 6px;
 }
 
 /* Soft white fog mist around the bottom navbar edges and background on light screens */
@@ -229,8 +233,23 @@
 }
 
 .mt-nav--compact {
-  height: 58px;
-  max-width: 328px;
+  height: 54px;
+  max-width: 326px;
+  padding: 4px;
+}
+
+.mt-nav--compact .mt-nav__indicator-track {
+  inset: 4px;
+}
+
+.mt-nav--compact .mt-nav__item {
+  min-height: 44px;
+  gap: 1px;
+}
+
+.mt-nav--compact .mt-nav__upload-btn {
+  width: 44px;
+  height: 44px;
 }
 
 .mt-nav__indicator-track {

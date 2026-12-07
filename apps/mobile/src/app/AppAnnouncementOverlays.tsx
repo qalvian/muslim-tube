@@ -82,6 +82,7 @@ export function PromoSlidesCarousel({ slides }: { slides: AppPromoSlide[] }) {
     <section aria-label="Featured announcements" style={{ marginBottom: '12px' }}>
       <div
         className="mt-promo-track no-scrollbar"
+        data-no-tab-swipe="true"
         onScroll={(e) => {
           const el = e.currentTarget;
           const cardWidth = el.clientWidth * 0.88 + 12;

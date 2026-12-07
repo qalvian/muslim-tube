@@ -94,9 +94,15 @@ test('extractYouTubeId and extractUniqueYouTubeIds handle Shorts, watch, youtu.b
   assert.equal(extractYouTubeId('not-a-valid-link'), null);
 
   const parsed = extractUniqueYouTubeIds(
-    'https://youtube.com/shorts/aqz-KE-bpKQ\naqz-KE-bpKQ\nbad-line\nhttps://youtu.be/YE7VzlLtp-4',
+    'https://youtube.com/shorts/aqz-KE-bpKQ\naqz-KE-bpKQ,https://youtu.be/YE7VzlLtp-4https://youtube.com/shorts/12345678901, 22222222222  33333333333\n\nbad-line',
   );
-  assert.deepEqual(parsed.ids, ['aqz-KE-bpKQ', 'YE7VzlLtp-4']);
+  assert.deepEqual(parsed.ids, [
+    'aqz-KE-bpKQ',
+    'YE7VzlLtp-4',
+    '12345678901',
+    '22222222222',
+    '33333333333',
+  ]);
   assert.deepEqual(parsed.invalidLines, ['bad-line']);
 });
 

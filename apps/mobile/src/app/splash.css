@@ -6,10 +6,10 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: #ffffff;
+  background: radial-gradient(circle at 50% 42%, #ffffff 0%, #f4faf6 62%, #e8f5ee 100%);
   overflow: hidden;
   will-change: clip-path, opacity;
-  animation: mt-splash-reveal 400ms var(--ease-out) 660ms forwards;
+  animation: mt-splash-reveal 420ms var(--ease-out) 780ms forwards;
 }
 
 .mt-splash__blob {
@@ -20,21 +20,21 @@
 }
 
 .mt-splash__blob--mint {
-  width: 340px;
-  height: 340px;
-  top: 12%;
-  inset-inline-start: -70px;
-  background: radial-gradient(circle, rgba(221, 241, 230, 0.95) 0%, rgba(221, 241, 230, 0) 70%);
-  animation: mt-blob-mint 1.05s var(--ease-out) forwards;
+  width: 360px;
+  height: 360px;
+  top: 10%;
+  inset-inline-start: -80px;
+  background: radial-gradient(circle, rgba(210, 239, 223, 0.95) 0%, rgba(221, 241, 230, 0) 70%);
+  animation: mt-blob-mint 1.15s var(--ease-out) forwards;
 }
 
 .mt-splash__blob--emerald {
-  width: 300px;
-  height: 300px;
-  bottom: 10%;
-  inset-inline-end: -60px;
-  background: radial-gradient(circle, rgba(14, 159, 114, 0.16) 0%, rgba(14, 159, 114, 0) 70%);
-  animation: mt-blob-emerald 1.05s var(--ease-out) forwards;
+  width: 320px;
+  height: 320px;
+  bottom: 8%;
+  inset-inline-end: -70px;
+  background: radial-gradient(circle, rgba(14, 159, 114, 0.18) 0%, rgba(14, 159, 114, 0) 70%);
+  animation: mt-blob-emerald 1.15s var(--ease-out) forwards;
 }
 
 .mt-splash__brand {
@@ -43,14 +43,58 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
+}
+
+.mt-splash__mark-wrap {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mt-splash__glow {
+  position: absolute;
+  inset: 14px;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(14, 159, 114, 0.22) 0%, rgba(14, 159, 114, 0) 72%);
+  animation: mt-splash-glow 950ms var(--ease-out) forwards;
+}
+
+.mt-splash__ring {
+  position: absolute;
+  inset: 6px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(14, 159, 114, 0.28);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mt-splash__ring--inner {
+  animation: mt-splash-pulse 900ms var(--ease-out) 90ms forwards;
+}
+
+.mt-splash__ring--outer {
+  inset: -6px;
+  border-color: rgba(14, 159, 114, 0.18);
+  animation: mt-splash-pulse 960ms var(--ease-out) 190ms forwards;
 }
 
 .mt-splash__logo {
+  position: relative;
+  z-index: 2;
   width: 84px;
   height: 112px;
   object-fit: contain;
-  filter: drop-shadow(0 12px 28px rgba(15, 60, 40, 0.12));
+  filter: drop-shadow(0 14px 28px rgba(15, 60, 40, 0.16));
+}
+
+.mt-splash__title-wrap {
+  position: relative;
+  overflow: hidden;
+  padding-inline: 6px;
 }
 
 .mt-splash__title {
@@ -58,6 +102,61 @@
   font-weight: 800;
   letter-spacing: -0.03em;
   color: var(--ink);
+}
+
+.mt-splash__sheen {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -45%;
+  width: 42%;
+  background: linear-gradient(110deg, transparent 0%, rgba(255, 255, 255, 0.8) 50%, transparent 100%);
+  transform: skewX(-18deg);
+  animation: mt-splash-sheen 700ms ease-in-out 260ms forwards;
+  pointer-events: none;
+}
+
+.mt-splash__tagline {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--emerald-dark, #0a7655);
+}
+
+@keyframes mt-splash-glow {
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  55% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+}
+
+@keyframes mt-splash-pulse {
+  0% {
+    transform: scale(0.7);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.36);
+    opacity: 0;
+  }
+}
+
+@keyframes mt-splash-sheen {
+  0% {
+    left: -45%;
+  }
+  100% {
+    left: 125%;
+  }
 }
 
 @keyframes mt-blob-mint {
@@ -98,7 +197,10 @@
     animation: mt-splash-fade 260ms ease-out 220ms forwards;
   }
 
-  .mt-splash__blob {
+  .mt-splash__blob,
+  .mt-splash__ring,
+  .mt-splash__glow,
+  .mt-splash__sheen {
     animation: none;
   }
 

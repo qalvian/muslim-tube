@@ -388,24 +388,16 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
   }, [activeSlot, reels.length, hasMore, loadPage]);
 
   useEffect(() => {
-    if (!isTabActive || visibleReels.length === 0) return;
-    if (perfTier === 'low') {
-      const nextReal1 = visibleReels[(activeSlot + 1) % visibleReels.length];
-      if (nextReal1) {
-        const img = new Image();
-        img.src = nextReal1.thumbnailUrl || `https://i.ytimg.com/vi/${nextReal1.youtubeId}/hqdefault.jpg`;
-      }
-      return;
-    }
-    const nextReal1 = visibleReels[(activeSlot + 1) % visibleReels.length];
-    const nextReal2 = visibleReels[(activeSlot + 2) % visibleReels.length];
-    for (const item of [nextReal1, nextReal2]) {
-      if (!item) continue;
-      const src = item.thumbnailUrl || `https://i.ytimg.com/vi/${item.youtubeId}/hqdefault.jpg`;
+    if (visibleReels.length === 0) return;
+    const aheadCount = perfTier === 'low' ? 1 : perfTier === 'mid' ? 3 : 4;
+    for (let offset = 1; offset <= aheadCount; offset++) {
+      const nextItem = visibleReels[(activeSlot + offset) % visibleReels.length];
+      if (!nextItem) continue;
+      const src = nextItem.thumbnailUrl || `https://i.ytimg.com/vi/${nextItem.youtubeId}/hqdefault.jpg`;
       const img = new Image();
       img.src = src;
     }
-  }, [activeSlot, isTabActive, perfTier, visibleReels]);
+  }, [activeSlot, perfTier, visibleReels]);
 
   // When the final real reel ends naturally, step just 1 slot forward into the ring clone of Reel #1
   const handleReelEnded = useCallback(
@@ -637,10 +629,22 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
       </AnimatePresence>
 
       {slots.map((slot, slotIdx) => {
+        const forwardWindow = perfTier === 'low' ? Math.max(1, mountWindow) : perfTier === 'mid' ? 2 : 3;
+        const backWindow = perfTier === 'low' ? 0 : 1;
         const isLastRealNearWrap = hasRingClone && activeSlot >= visibleReels.length - 1 && slotIdx === 0;
-        const inWindow = Math.abs(slotIdx - activeSlot) <= mountWindow || (mountWindow > 0 && isLastRealNearWrap);
+        const keepTopWarm = perfTier !== 'low' && activeSlot <= 3 && slotIdx <= 2;
+        const inWindow =
+          keepTopWarm ||
+          (slotIdx >= activeSlot - backWindow && slotIdx <= activeSlot + forwardWindow) ||
+          (mountWindow > 0 && isLastRealNearWrap);
         const isActive = isTabActive && appForeground && slotIdx === activeSlot;
-        const preloadNext = isTabActive && appForeground && slotIdx === activeSlot + 1;
+        const prewarmDepth = perfTier === 'low' ? 1 : perfTier === 'mid' ? 2 : 3;
+        const preloadNext =
+          appForeground &&
+          !isActive &&
+          (isTabActive
+            ? (slotIdx > activeSlot && slotIdx <= activeSlot + prewarmDepth) || keepTopWarm
+            : perfTier !== 'low' && slotIdx < prewarmDepth);
         // Loop current reel unless it's the final real reel in a ring (so finishing advances 1 slot to ring clone)
         const loopCurrent = !(hasRingClone && slotIdx === visibleReels.length - 1);
 

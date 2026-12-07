@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type TouchEvent } from 'react';
 import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { StatusBar, Style } from '@capacitor/status-bar';
@@ -20,6 +20,7 @@ import { getMockPostById } from '@/lib/devPreview';
 import { isDevPreviewEnabled } from '@/lib/env';
 import { getFirebaseDb } from '@/lib/firebase';
 import { haptics } from '@/lib/haptics';
+import { getPerfTier } from '@/lib/performance';
 import { dispatchTopBackHandler, useDialog } from '@/overlays';
 import { ErrorBoundary } from './ErrorBoundary';
 import './shell.css';
@@ -29,6 +30,7 @@ const ProfileScreen = lazy(() => import('@/features/profile/ProfileScreen'));
 const UploadSheet = lazy(() => import('@/features/upload/UploadSheet'));
 
 export type AppTab = 'home' | 'reels' | 'profile';
+const TAB_SWIPE_ORDER: readonly AppTab[] = ['home', 'reels', 'profile'];
 
 function extractSharedPostId(rawUrl: string): string | null {
   try {
@@ -52,7 +54,22 @@ export function Shell() {
   const [deepLinkPost, setDeepLinkPost] = useState<PostRecord | null>(null);
   const lastBackPressRef = useRef(0);
   const homeLayerRef = useRef<HTMLElement>(null);
+  const swipeGestureRef = useRef<{ x: number; y: number; ts: number; blocked: boolean } | null>(null);
   const { alert, toast, dismissTopOverlay } = useDialog();
+
+  // Warm Reels feed & first 2-3 players shortly after Home loads so tapping/swiping Reels is instant
+  useEffect(() => {
+    if (reelsEverOpened) return;
+    const tier = getPerfTier();
+    if (tier === 'low') return;
+    const navConn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (navConn?.saveData) return;
+
+    const timer = window.setTimeout(() => {
+      setReelsEverOpened(true);
+    }, 850);
+    return () => window.clearTimeout(timer);
+  }, [reelsEverOpened]);
 
   const handleOpenUpload = useCallback(() => {
     haptics.light();
@@ -217,9 +234,53 @@ export function Shell() {
 
   const isReels = activeTab === 'reels';
 
+  const handleShellTouchStart = (e: TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1 || uploadOpen || deepLinkPost) {
+      swipeGestureRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    const blocked = Boolean(
+      target?.closest('input, textarea, select, [contenteditable="true"], [data-no-tab-swipe]') ||
+        document.querySelector('.dlg-backdrop, .mt-viewer, .mt-sheet'),
+    );
+    const t = e.touches[0];
+    swipeGestureRef.current = { x: t.clientX, y: t.clientY, ts: performance.now(), blocked };
+  };
+
+  const handleShellTouchEnd = (e: TouchEvent<HTMLDivElement>) => {
+    const start = swipeGestureRef.current;
+    swipeGestureRef.current = null;
+    if (!start || start.blocked || e.changedTouches.length !== 1) return;
+    if (uploadOpen || deepLinkPost) return;
+
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    const dt = performance.now() - start.ts;
+    if (dt > 700 || Math.abs(dx) < 54 || Math.abs(dx) <= Math.abs(dy) * 1.4) {
+      return;
+    }
+
+    const idx = TAB_SWIPE_ORDER.indexOf(activeTab);
+    if (idx === -1) return;
+    const nextIdx = dx < 0 ? idx + 1 : idx - 1;
+    const nextTab = TAB_SWIPE_ORDER[nextIdx];
+    if (nextTab) {
+      switchTab(nextTab);
+    }
+  };
+
   return (
     <UploadProvider>
-      <div className="mt-shell">
+      <div
+        className="mt-shell"
+        onTouchStart={handleShellTouchStart}
+        onTouchEnd={handleShellTouchEnd}
+        onTouchCancel={() => {
+          swipeGestureRef.current = null;
+        }}
+      >
         {/* Keep-alive Home tab */}
         <section
           ref={homeLayerRef}
@@ -282,7 +343,10 @@ export function Shell() {
         {/* Floating bottom navigation bar (always visible; slightly sleeker while scrolling down) */}
         <nav
           aria-label="Primary navigation"
-          className={['mt-nav-wrap', !isReels ? 'mt-nav-wrap--fog' : ''].filter(Boolean).join(' ')}
+          className={[
+            'mt-nav-wrap',
+            isReels ? 'mt-nav-wrap--reels' : 'mt-nav-wrap--fog',
+          ].join(' ')}
         >
           <div
             style={navStyle}

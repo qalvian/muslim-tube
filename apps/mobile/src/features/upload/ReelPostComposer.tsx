@@ -3,6 +3,7 @@ import {
   MAX_CAPTION_LENGTH,
   extractYouTubeShortsId,
   hasHashtag,
+  splitYouTubeLinkTokens,
   type ReelCheckItem,
 } from '@muslimtube/shared';
 import { Button, Chip, Icon } from '@/design/components';
@@ -202,16 +203,12 @@ function splitInputIntoTokens(
   rejected: RejectedToken[];
   remainder: string;
 } {
-  // Split glued URLs (even without whitespace between them!) and comma/whitespace runs
-  const rawSegments = raw
-    .split(/(?=(?:https?:\/\/)|(?:(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/))|[\s,]+/i)
-    .map((s) => s.trim())
-    .filter(Boolean);
-
+  // Split glued URLs (back-to-back without gaps), commas, comma+space, spaces, semicolons, and blank lines
+  const rawSegments = splitYouTubeLinkTokens(raw);
   const shorts: CollectedShortToken[] = [];
   const rejected: RejectedToken[] = [];
   const keepRemainder: string[] = [];
-  const endsWithSeparator = /[\s,]$/.test(raw);
+  const endsWithSeparator = /[\s,;]$/.test(raw);
 
   rawSegments.forEach((seg, idx) => {
     const isLast = idx === rawSegments.length - 1;

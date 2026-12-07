@@ -38,14 +38,24 @@ export function extractYouTubeId(input: string): string | null {
   return null;
 }
 
+export function splitYouTubeLinkTokens(raw: string): string[] {
+  const normalized = raw
+    .replace(/(?!^)(https?:\/\/)/gi, ' $1')
+    .replace(
+      /(\/(?:shorts|embed|live)\/[A-Za-z0-9_-]{11}|youtu\.be\/[A-Za-z0-9_-]{11})(?=(?:www\.|m\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com))/gi,
+      '$1 ',
+    );
+  return normalized
+    .split(/[\r\n,;\s|]+/)
+    .map((s) => s.trim().replace(/^[<("'`]+|[>)"'`,.;!?]+$/g, ''))
+    .filter(Boolean);
+}
+
 export function extractUniqueYouTubeIds(multilineInput: string): {
   ids: string[];
   invalidLines: string[];
 } {
-  const lines = multilineInput
-    .split(/[\r\n,\s]+/)
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const lines = splitYouTubeLinkTokens(multilineInput);
 
   const seen = new Set<string>();
   const ids: string[] = [];
@@ -112,10 +122,7 @@ export function extractUniqueYouTubeShortsIds(multilineInput: string): {
   invalidLines: string[];
   nonShortsLines: string[];
 } {
-  const lines = multilineInput
-    .split(/[\r\n,\s]+/)
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const lines = splitYouTubeLinkTokens(multilineInput);
 
   const seen = new Set<string>();
   const ids: string[] = [];
