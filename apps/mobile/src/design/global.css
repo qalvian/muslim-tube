@@ -1,0 +1,287 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-md);
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--ink);
+  background-color: var(--bg-soft);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Static neutral-stone canvas so elevated white cards separate cleanly */
+.ambient-bg {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background: linear-gradient(180deg, #e8eeeb 0%, #eef1ef 24%, #f2f4f3 100%);
+}
+
+.low-end .ambient-bg {
+  background: var(--bg-soft);
+}
+
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+
+h1,
+h2,
+h3 {
+  letter-spacing: -0.025em;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+button,
+input,
+textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+button {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  transition:
+    transform var(--t-fast) var(--ease-out),
+    opacity var(--t-fast) var(--ease-out),
+    background-color var(--t-fast) var(--ease-out);
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 2px solid var(--emerald);
+  outline-offset: 2px;
+}
+
+/* Shimmer skeleton using GPU transform only */
+@keyframes mt-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.skeleton-box {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface-tint);
+}
+
+.skeleton-box::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.72) 50%,
+    transparent 100%
+  );
+  animation: mt-shimmer 1.35s infinite linear;
+}
+
+@keyframes mt-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.mt-spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  animation: mt-spin 650ms linear infinite;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Official Superadmin deep-blue badge + Gold Verified seal */
+.mt-official-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 7px;
+  background: linear-gradient(135deg, #0a254d 0%, #133c78 100%);
+  border: 1px solid rgba(250, 204, 21, 0.34);
+  color: #ffffff;
+  line-height: 1.15;
+  max-width: 100%;
+  flex-shrink: 0;
+}
+
+.mt-official-pill__text {
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.mt-pinned-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #0b264d;
+  background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+  border: 1px solid rgba(20, 66, 122, 0.2);
+}
+
+/* Top announcement floating bar & promo slides */
+.mt-top-banner-wrap {
+  position: fixed;
+  top: calc(10px + var(--sat));
+  inset-inline: 12px;
+  z-index: 68;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.mt-top-banner {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 500px;
+  border-radius: 16px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  box-shadow: 0 12px 30px rgba(11, 38, 77, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  -webkit-backdrop-filter: var(--glass-blur, blur(12px));
+  backdrop-filter: var(--glass-blur, blur(12px));
+}
+
+.mt-top-banner--info {
+  background: rgba(11, 38, 77, 0.94);
+  color: #ffffff;
+}
+
+.mt-top-banner--warning {
+  background: rgba(146, 64, 14, 0.96);
+  color: #ffffff;
+}
+
+.mt-top-banner--update {
+  background: rgba(13, 148, 104, 0.95);
+  color: #ffffff;
+}
+
+.mt-top-banner--success {
+  background: rgba(6, 95, 70, 0.95);
+  color: #ffffff;
+}
+
+.mt-promo-track {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  padding-bottom: 4px;
+}
+
+.mt-promo-slide {
+  position: relative;
+  overflow: hidden;
+  flex: 0 0 88%;
+  scroll-snap-align: start;
+  border-radius: 18px;
+  padding: 16px;
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  box-shadow: 0 10px 24px rgba(16, 25, 21, 0.12);
+}
+
+@keyframes mt-sparkle-twinkle {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.75) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18) rotate(22deg);
+  }
+}
+
+.mt-sparkle-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.mt-sparkle-star {
+  position: absolute;
+  color: rgba(254, 240, 138, 0.9);
+  font-size: 13px;
+  line-height: 1;
+  text-shadow: 0 0 8px rgba(250, 204, 21, 0.7);
+  animation: mt-sparkle-twinkle 2.4s ease-in-out infinite;
+}

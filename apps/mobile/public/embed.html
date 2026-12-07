@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <title>MuslimTube Player</title>
+    <style>
+      html,
+      body,
+      #player {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #000000;
+      }
+      iframe {
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="player"></div>
+    <script>
+      (function () {
+        var player = null;
+        var ready = false;
+        var pendingLoad = null;
+        var pendingPlay = false;
+
+        var VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+        function resolveAllowedParentOrigin() {
+          try {
+            if (document.referrer) {
+              var u = new URL(document.referrer);
+              if (u.protocol === 'https:' || u.protocol === 'http:' || u.protocol === 'capacitor:') {
+                return u.origin;
+              }
+            }
+          } catch (e) {}
+          return window.location.origin && window.location.origin !== 'null'
+            ? window.location.origin
+            : null;
+        }
+
+        function isAllowedSenderOrigin(origin) {
+          if (!origin || origin === 'null') return false;
+          if (origin === window.location.origin) return true;
+          if (origin === 'http://localhost' || origin === 'https://localhost' || origin === 'capacitor://localhost') {
+            return true;
+          }
+          var parentOrigin = resolveAllowedParentOrigin();
+          return Boolean(parentOrigin && origin === parentOrigin);
+        }
+
+        function post(type, payload) {
+          try {
+            var targetOrigin = resolveAllowedParentOrigin();
+            if (!targetOrigin) return;
+            window.parent.postMessage(
+              Object.assign({ source: 'muslimtube-embed', type: type }, payload || {}),
+              targetOrigin,
+            );
+          } catch (e) {}
+        }
+
+        function createPlayer(videoId) {
+          if (!window.YT || !window.YT.Player) return;
+          if (player) {
+            if (typeof player.loadVideoById === 'function') {
+              player.loadVideoById(videoId);
+            }
+            return;
+          }
+          player = new window.YT.Player('player', {
+            videoId: videoId,
+            width: '100%',
+            height: '100%',
+            playerVars: {
+              controls: 0,
+              modestbranding: 1,
+              rel: 0,
+              fs: 0,
+              iv_load_policy: 3,
+              disablekb: 1,
+              playsinline: 1,
+              cc_load_policy: 0,
+              enablejsapi: 1,
+              origin: window.location.origin,
+              widget_referrer: window.location.origin,
+            },
+            events: {
+              onReady: function () {
+                ready = true;
+                post('ready');
+                if (pendingPlay && player && typeof player.playVideo === 'function') {
+                  player.playVideo();
+                }
+              },
+              onStateChange: function (e) {
+                if (e.data === window.YT.PlayerState.ENDED) {
+                  try {
+                    player.seekTo(0, true);
+                    player.playVideo();
+                  } catch (err) {}
+                }
+                post('state', { state: e.data });
+              },
+              onError: function (e) {
+                post('error', { code: e.data });
+              },
+            },
+          });
+        }
+
+        window.onYouTubeIframeAPIReady = function () {
+          if (pendingLoad) {
+            createPlayer(pendingLoad);
+            pendingLoad = null;
+          }
+        };
+
+        var tag = document.createElement('script');
+        tag.src = 'https://www.youtube.com/iframe_api';
+        document.head.appendChild(tag);
+
+        window.addEventListener('message', function (event) {
+          if (event.source !== window.parent) return;
+          if (!isAllowedSenderOrigin(event.origin)) return;
+          var msg = event.data;
+          if (!msg || typeof msg !== 'object' || msg.target !== 'muslimtube-embed') return;
+          if (msg.type === 'load' && typeof msg.videoId === 'string' && VIDEO_ID_RE.test(msg.videoId)) {
+            pendingPlay = Boolean(msg.autoplay);
+            if (window.YT && window.YT.Player) {
+              if (!player) createPlayer(msg.videoId);
+              else if (ready) {
+                if (msg.autoplay) player.loadVideoById(msg.videoId);
+                else player.cueVideoById(msg.videoId);
+              }
+            } else {
+              pendingLoad = msg.videoId;
+            }
+          } else if (msg.type === 'play' && player && ready) {
+            pendingPlay = true;
+            player.playVideo();
+          } else if (msg.type === 'pause' && player && ready) {
+            pendingPlay = false;
+            player.pauseVideo();
+          } else if (msg.type === 'mute' && player && ready) {
+            player.mute();
+          } else if (msg.type === 'unmute' && player && ready) {
+            player.unMute();
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,229 @@
+/* Compact Admin Buttons */
+.mt-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding-inline: 14px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.mt-btn--sm {
+  min-height: 30px;
+  padding-inline: 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+
+.mt-btn--full {
+  width: 100%;
+}
+
+.mt-btn--primary {
+  background: var(--ink);
+  color: #ffffff;
+  box-shadow: var(--shadow-sm);
+}
+
+.mt-btn--primary:hover:not(:disabled) {
+  background: #172720;
+}
+
+.mt-btn--secondary {
+  background: var(--emerald-soft);
+  border-color: rgba(14, 159, 114, 0.16);
+  color: var(--emerald-deep);
+}
+
+.mt-btn--secondary:hover:not(:disabled) {
+  background: var(--mint);
+}
+
+.mt-btn--ghost {
+  background: transparent;
+  color: var(--text-dim);
+}
+
+.mt-btn--ghost:hover:not(:disabled) {
+  background: var(--surface-tint);
+  color: var(--ink);
+}
+
+.mt-btn--danger {
+  background: var(--danger-soft);
+  border-color: rgba(217, 45, 58, 0.22);
+  color: var(--danger);
+}
+
+/* Icon Button */
+.mt-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  color: var(--ink);
+  background: transparent;
+  flex-shrink: 0;
+}
+
+.mt-icon-btn:hover:not(:disabled) {
+  background: var(--surface-tint);
+}
+
+.mt-icon-btn--surface {
+  background: var(--surface);
+  border: 1px solid var(--stroke);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Avatar */
+.mt-avatar {
+  border-radius: var(--r-pill);
+  overflow: hidden;
+  background: var(--mint);
+  border: 1px solid var(--stroke);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-weight: 700;
+  color: var(--emerald-deep);
+}
+
+.mt-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Chip */
+.mt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-block: 2px;
+  padding-inline: 8px;
+  border-radius: var(--r-pill);
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--stroke);
+  background: var(--surface-tint);
+  color: var(--text-dim);
+}
+
+.mt-chip--emerald {
+  background: var(--mint);
+  border-color: rgba(10, 118, 85, 0.16);
+  color: var(--emerald-deep);
+}
+
+.mt-chip--warning {
+  background: var(--warning-soft);
+  border-color: rgba(199, 119, 0, 0.2);
+  color: #935600;
+}
+
+.mt-chip--danger {
+  background: var(--danger-soft);
+  border-color: rgba(217, 45, 58, 0.2);
+  color: var(--danger);
+}
+
+.mt-chip--gold {
+  background: var(--gold-soft);
+  border-color: rgba(185, 138, 46, 0.24);
+  color: #8a641c;
+}
+
+/* Input */
+.mt-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mt-field__label {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink);
+  padding-inline-start: 2px;
+}
+
+.mt-input {
+  width: 100%;
+  min-height: 38px;
+  padding-block: 7px;
+  padding-inline: 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--stroke-strong);
+  color: var(--ink);
+  font-size: 13.5px;
+  transition:
+    border-color var(--t-fast) var(--ease-out),
+    box-shadow var(--t-fast) var(--ease-out);
+}
+
+.mt-input::placeholder {
+  color: var(--text-faint);
+}
+
+.mt-input:focus {
+  outline: none;
+  border-color: var(--emerald);
+  box-shadow: 0 0 0 3px rgba(14, 159, 114, 0.16);
+}
+
+.mt-input--error {
+  border-color: var(--danger);
+}
+
+.mt-input--error:focus {
+  box-shadow: 0 0 0 3px rgba(217, 45, 58, 0.14);
+}
+
+.mt-field__error {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--danger);
+  padding-inline-start: 2px;
+}
+
+/* Toggle */
+.mt-toggle {
+  position: relative;
+  width: 50px;
+  height: 30px;
+  border-radius: var(--r-pill);
+  background: rgba(11, 20, 16, 0.12);
+  border: 1px solid var(--stroke);
+  padding: 2px;
+}
+
+.mt-toggle--on {
+  background: var(--emerald);
+  border-color: var(--emerald);
+}
+
+.mt-toggle__thumb {
+  display: block;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-pill);
+  background: #ffffff;
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--t-fast) var(--ease-out);
+}
+
+.mt-toggle--on .mt-toggle__thumb {
+  transform: translateX(20px);
+}

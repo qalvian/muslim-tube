@@ -1,0 +1,205 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {uid} (Firebase Auth UID)
+    // Fields:
+    //   - name: string (required, 1..80 chars)
+    //   - verifiedName: string (optional, server-synced only, immutable by client)
+    //   - email: string (required on create, <= 254 chars, matches auth token email if present, immutable by client)
+    //   - photoURL: string | null (required on create, <= 500 chars if string)
+    //   - age: int (required, 18..120)
+    //   - country: string (required, 2..80 chars)
+    //   - countryCode: string (required, exactly 2 chars)
+    //   - createdAt: int (required on create, immutable)
+    //   - profileCompleted: bool (required on create == true, immutable)
+    //   - acceptedTermsAt: int (required on create, immutable)
+    //   - suspended: bool (optional, server-managed only, immutable by client)
+    //   - suspendedSynced: bool (optional, server-managed only, immutable by client)
+    //
+    // Collection: posts
+    // Document ID: {id} (server-generated)
+    // Fields: status ('pending' | 'approved' | 'rejected'), authorId, caption, etc. (server-written only)
+    // Subcollection: posts/{id}/comments/{commentId} (server-only via API)
+    //
+    // Collection: reels
+    // Document ID: {id} (server-generated)
+    // Fields: active (bool), status, submittedBy, youtubeId, etc. (server-written only)
+    //
+    // Collection: roles
+    // Document ID: {uid} (staff UID, server-written only)
+    //
+    // Collection: adminRequests
+    // Document ID: {id} (server-generated, requestedBy == requester UID, server-written only)
+    //
+    // Collection: appConfig
+    // Document ID: {docId} (public config such as 'public', server-written only)
+    //
+    // Server-only collections (all client reads & writes denied):
+    //   adminInvites, userLimits, reports, reelErrors, adminHistory,
+    //   auditLog, staffSecrets, contactMessages, rateLimits, securityLimits
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions (zero get()/exists() reads)
+    // ===============================================================
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidPhotoUrl(val) {
+      return val == null || (val is string && val.size() <= 500);
+    }
+
+    function isValidUserFields(data) {
+      return data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && isValidPhotoUrl(data.get('photoURL', null))
+        && data.age is int
+        && data.age >= 18
+        && data.age <= 120
+        && data.country is string
+        && data.country.size() >= 2
+        && data.country.size() <= 80
+        && data.countryCode is string
+        && data.countryCode.size() == 2;
+    }
+
+    function isValidUserCreate(data) {
+      return hasOnlyAllowedFields([
+          'name', 'email', 'photoURL', 'age', 'country', 'countryCode',
+          'createdAt', 'profileCompleted', 'acceptedTermsAt'
+        ])
+        && 'photoURL' in data
+        && data.email is string
+        && data.email.size() <= 254
+        && (!(request.auth.token.get('email', null) is string)
+            || data.email.lower() == request.auth.token.email.lower())
+        && data.createdAt is int
+        && data.acceptedTermsAt is int
+        && data.profileCompleted == true
+        && isValidUserFields(data);
+    }
+
+    function isValidUserUpdate(data) {
+      return hasOnlyAllowedFields([
+          'name', 'verifiedName', 'email', 'photoURL', 'age', 'country',
+          'countryCode', 'createdAt', 'profileCompleted', 'acceptedTermsAt',
+          'suspended', 'suspendedSynced'
+        ])
+        && areImmutableFieldsUnchanged([
+          'suspended', 'suspendedSynced', 'role', 'uid', 'createdAt',
+          'email', 'verifiedName', 'acceptedTermsAt', 'profileCompleted'
+        ])
+        && isValidUserFields(data);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Users: owner-only read (prevents 2FA bypass on PII); validated create/update; suspended users locked
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && isValidUserCreate(request.resource.data);
+      allow update: if isOwner(uid)
+        && resource.data.get('suspended', false) != true
+        && isValidUserUpdate(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Posts: approved or own posts readable by signed-in users; staff moderation uses 2FA-enforced /api/admin/posts
+    match /posts/{id} {
+      allow read: if signedIn() && (resource.data.status == 'approved' || resource.data.authorId == request.auth.uid);
+      allow create, update, delete: if false;
+
+      match /comments/{commentId} {
+        allow read, write: if false;
+      }
+    }
+
+    // Reels: active reels or own submitted reels readable by signed-in users; all client writes denied
+    match /reels/{id} {
+      allow read: if signedIn() && (resource.data.active == true || resource.data.submittedBy == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    // Roles: owner-only read; staff role management uses 2FA-enforced /api/admin/roles
+    match /roles/{uid} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+    }
+
+    // Admin requests: requester-only read; staff review uses 2FA-enforced /api/admin/requests
+    match /adminRequests/{id} {
+      allow read: if signedIn() && resource.data.requestedBy == request.auth.uid;
+      allow write: if false;
+    }
+
+    // App config: public real-time read access; server-written only
+    match /appConfig/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Server-only collections: all client access denied (use 2FA-enforced /api/* endpoints)
+    match /adminInvites/{id} {
+      allow read, write: if false;
+    }
+
+    match /userLimits/{id} {
+      allow read, write: if false;
+    }
+
+    match /reports/{id} {
+      allow read, write: if false;
+    }
+
+    match /reelErrors/{id} {
+      allow read, write: if false;
+    }
+
+    match /adminHistory/{id} {
+      allow read, write: if false;
+    }
+
+    match /auditLog/{id} {
+      allow read, write: if false;
+    }
+
+    match /staffSecrets/{id} {
+      allow read, write: if false;
+    }
+
+    match /contactMessages/{id} {
+      allow read, write: if false;
+    }
+
+    match /rateLimits/{id} {
+      allow read, write: if false;
+    }
+
+    match /securityLimits/{id} {
+      allow read, write: if false;
+    }
+  }
+}

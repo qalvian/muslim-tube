@@ -1,0 +1,53 @@
+/* Floating glass & crisp dialog surfaces */
+.glass {
+  background: var(--glass-bg, rgba(255, 255, 255, 0.9));
+  -webkit-backdrop-filter: var(--glass-blur, blur(18px) saturate(150%));
+  backdrop-filter: var(--glass-blur, blur(18px) saturate(150%));
+  border: 1px solid var(--stroke-strong);
+  box-shadow: var(--shadow-md);
+}
+
+.glass-dialog {
+  background: #ffffff;
+  border: 1px solid var(--stroke);
+  box-shadow: var(--shadow-lg);
+}
+
+/* Dark-tinted compact glass used solely for the floating bar over black Reels video */
+.glass-compact {
+  background: var(--glass-compact-bg, rgba(14, 22, 19, 0.72));
+  -webkit-backdrop-filter: var(--glass-compact-blur, blur(16px) saturate(150%));
+  backdrop-filter: var(--glass-compact-blur, blur(16px) saturate(150%));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: var(--shadow-md);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass,
+  .glass-dialog {
+    background: #ffffff;
+  }
+
+  .glass-compact {
+    background: rgba(14, 22, 19, 0.94);
+  }
+}
+
+.low-end .glass,
+.low-end .glass-dialog,
+html[data-perf='low'] .glass,
+html[data-perf='low'] .glass-dialog,
+html[data-blur='none'] .glass,
+html[data-blur='none'] .glass-dialog {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: #ffffff;
+}
+
+.low-end .glass-compact,
+html[data-perf='low'] .glass-compact,
+html[data-blur='none'] .glass-compact {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: rgba(14, 22, 19, 0.94);
+}

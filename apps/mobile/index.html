@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="theme-color" content="#FFFFFF" />
+    <meta name="color-scheme" content="light" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/favicon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Merriweather:wght@400;700&family=Noto+Naskh+Arabic:wght@400;600;700&family=Noto+Nastaliq+Urdu:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Nunito:wght@600;700;800&family=Outfit:wght@500;700;800&family=Playfair+Display:wght@600;700;800&family=Plus+Jakarta+Sans:wght@500;700;800&family=Scheherazade+New:wght@400;700&display=swap"
+    />
+    <title>MuslimTube</title>
+    <script>!function(){var r=document.documentElement,pref='auto';try{var raw=localStorage.getItem('mt_app_settings_v2');if(raw){var p=JSON.parse(raw);if(p&&(p.performanceMode==='smooth'||p.performanceMode==='fancy'||p.performanceMode==='auto'))pref=p.performanceMode}}catch(e){}var rm=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches,c=navigator.connection||navigator.mozConnection||navigator.webkitConnection,save=Boolean(c&&c.saveData),slow=Boolean(c&&(c.effectiveType==='slow-2g'||c.effectiveType==='2g')),mem=typeof navigator.deviceMemory==='number'?navigator.deviceMemory:4,cores=typeof navigator.hardwareConcurrency==='number'?navigator.hardwareConcurrency:4,t='high';if(pref==='smooth'||rm||save||mem<=2||cores<=2)t='low';else if(pref==='auto'&&(slow||mem<=4||cores<=4))t='mid';else if(pref==='fancy'&&rm)t='mid';r.dataset.perf=t;r.dataset.motion=(rm||t==='low')?'reduced':'full';r.dataset.blur=t==='high'?'full':(t==='mid'?'lite':'none');if(t==='low')r.classList.add('low-end')}();</script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background-color: #ffffff;
+        color: #0b1410;
+        overscroll-behavior-y: contain;
+        -webkit-tap-highlight-color: transparent;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

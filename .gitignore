@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+
+# Environment & Secrets (NEVER commit .env, .env.server, or service-account files)
+.env
+.env.*
+!.env.example
+!.env.server.example
+*service-account*.json
+*serviceAccount*.json
+**/google-services.json
+google-services.json
+*.keystore
+*.jks
+.vercel/
+.firebase/
+
+# Build outputs
+dist/
+apps/*/dist/
+packages/*/dist/
+*.tsbuildinfo
+
+# Generated Capacitor web bundles copied into Android assets
+apps/*/android/app/src/main/assets/public/
+apps/*/android/app/src/main/assets/capacitor.config.json
+
+# Android / Gradle build outputs (both mobile & admin apps)
+apps/*/android/.gradle/
+apps/*/android/.kotlin/
+apps/*/android/build/
+apps/*/android/app/build/
+apps/*/android/local.properties
+apps/*/android/captures/
+apps/*/android/.idea/
+*.apk
+*.aab
+
+# Logs & OS
+*.log
+npm-debug.log*
+firestore-debug.log
+database-debug.log
+ui-debug.log
+.DS_Store
+Thumbs.db

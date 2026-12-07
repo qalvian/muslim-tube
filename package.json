@@ -1,0 +1,45 @@
+{
+  "name": "muslimtube-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs mobile",
+    "dev:mobile": "node scripts/dev.mjs mobile",
+    "dev:admin": "node scripts/dev.mjs admin",
+    "dev:all": "node scripts/dev.mjs all",
+    "dev:api": "node scripts/dev.mjs api",
+    "build": "npm run build --workspace=@muslimtube/mobile && npm run build --workspace=@muslimtube/admin",
+    "build:mobile": "npm run build --workspace=@muslimtube/mobile",
+    "build:admin": "npm run build --workspace=@muslimtube/admin",
+    "typecheck": "tsc --noEmit -p api/tsconfig.json && npm run typecheck --workspace=@muslimtube/mobile && npm run typecheck --workspace=@muslimtube/admin",
+    "lint": "eslint .",
+    "test": "node scripts/run-tests.mjs unit",
+    "test:security": "firebase emulators:exec --only auth,firestore,database --project demo-muslimtube \"node scripts/run-tests.mjs security\"",
+    "format": "prettier --write \"apps/*/src/**/*.{ts,tsx,css}\" \"packages/*/src/**/*.{ts,tsx,css}\" \"api/**/*.ts\"",
+    "cap:sync": "npm run cap:sync --workspace=@muslimtube/mobile",
+    "android:open": "npm run android:open --workspace=@muslimtube/mobile"
+  },
+  "dependencies": {
+    "@muslimtube/shared": "*",
+    "firebase-admin": "^13.7.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@vercel/node": "^5.0.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.8",
+    "prettier": "^3.10.2",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0"
+  }
+}

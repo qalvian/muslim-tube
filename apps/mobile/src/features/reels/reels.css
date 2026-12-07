@@ -1,0 +1,226 @@
+.mt-reels-stage {
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+  background: linear-gradient(180deg, #eff4f1 0%, #f5f7f6 52%, #e6f3ec 100%);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scroll-snap-type: y mandatory;
+  scroll-snap-stop: always;
+  -webkit-overflow-scrolling: touch;
+}
+
+.mt-reels-end-pill-wrap {
+  position: fixed;
+  top: calc(14px + var(--sat));
+  inset-inline: 16px;
+  z-index: 60;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.mt-reels-end-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid var(--stroke-strong);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: var(--shadow-md);
+}
+
+.mt-reel-slot {
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: calc(3px + var(--sat));
+  padding-bottom: calc(66px + var(--sab));
+  padding-inline: 4px;
+  background: transparent;
+}
+
+/* Minimal sleek outer frame around edge-to-edge Reel */
+.mt-reel-frame {
+  position: relative;
+  width: 100%;
+  max-width: 460px;
+  height: 100%;
+  border-radius: 16px;
+  padding: 2px;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.92) 0%, #e3f3eb 55%, #cbe9d8 100%);
+  border: 1px solid rgba(13, 148, 104, 0.22);
+  box-shadow: 0 10px 28px rgba(10, 40, 26, 0.12);
+  display: flex;
+}
+
+.mt-reel-frame__inner {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0c1410;
+}
+
+.mt-reel-poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: 2;
+  transition: opacity 220ms var(--ease-out);
+  pointer-events: none;
+}
+
+.mt-reel-poster--hidden {
+  opacity: 0;
+}
+
+/* Oversized player container crops YouTube's top title bar and bottom Shorts chrome */
+.mt-reel-player-wrap {
+  position: absolute;
+  left: -6%;
+  width: 112%;
+  top: -11%;
+  height: 122%;
+  z-index: 1;
+  pointer-events: none;
+}
+
+/* Transparent shield captures taps while letting vertical swipe scroll cleanly without tap-dim highlight */
+.mt-reel-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: transparent;
+  border: none;
+  padding: 0;
+  outline: none;
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  cursor: pointer;
+}
+
+.mt-reel-shield:active,
+.mt-reel-shield:focus {
+  background: transparent;
+  outline: none;
+}
+
+.mt-reel-uploader-bar {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 6;
+  padding: 44px 16px 18px;
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(7, 13, 10, 0.44) 48%,
+    rgba(7, 13, 10, 0.84) 100%
+  );
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.mt-reel-uploader-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: auto;
+  max-width: 100%;
+}
+
+.mt-reel-uploader-row .mt-official-pill {
+  padding: 6px 13px;
+  border-radius: 11px;
+  gap: 7px;
+  border: 1px solid rgba(250, 204, 21, 0.48);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+}
+
+.mt-reel-uploader-row .mt-official-pill__text {
+  font-size: 14.5px;
+  font-weight: 800;
+}
+
+.mt-reel-uploader-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px 6px 10px;
+  border-radius: 999px;
+  background: var(--glass-compact-bg, rgba(11, 20, 16, 0.72));
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  -webkit-backdrop-filter: var(--glass-compact-blur, blur(10px));
+  backdrop-filter: var(--glass-compact-blur, blur(10px));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  color: #ffffff;
+  max-width: 100%;
+}
+
+.mt-reel-uploader-name {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+
+.mt-reel-caption {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.42;
+  color: rgba(255, 255, 255, 0.96);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+  max-width: 94%;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.mt-reel-top-actions {
+  position: absolute;
+  top: 12px;
+  inset-inline-end: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mt-reel-pill-btn {
+  height: 40px;
+  min-width: 40px;
+  padding-inline: 10px;
+  border-radius: 999px;
+  background: rgba(16, 25, 21, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}

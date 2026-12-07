@@ -1,0 +1,93 @@
+{
+  "viewports": [
+    {
+      "app": "mobile",
+      "width": 320,
+      "height": 568,
+      "scrollW": 320,
+      "clientW": 320,
+      "perf": "high"
+    },
+    {
+      "app": "mobile",
+      "width": 360,
+      "height": 800,
+      "scrollW": 360,
+      "clientW": 360,
+      "perf": "high"
+    },
+    {
+      "app": "mobile",
+      "width": 390,
+      "height": 844,
+      "scrollW": 390,
+      "clientW": 390,
+      "perf": "high"
+    },
+    {
+      "app": "mobile",
+      "width": 412,
+      "height": 915,
+      "scrollW": 412,
+      "clientW": 412,
+      "perf": "high"
+    },
+    {
+      "app": "admin-challenge",
+      "width": 360,
+      "height": 800,
+      "scrollW": 360,
+      "clientW": 360
+    },
+    {
+      "app": "admin-dashboard",
+      "width": 360,
+      "height": 800,
+      "scrollW": 360,
+      "clientW": 360
+    },
+    {
+      "app": "admin-challenge",
+      "width": 1440,
+      "height": 900,
+      "scrollW": 1440,
+      "clientW": 1440
+    },
+    {
+      "app": "admin-dashboard",
+      "width": 1440,
+      "height": 900,
+      "scrollW": 1440,
+      "clientW": 1440
+    }
+  ],
+  "perfTiers": {
+    "fancy": {
+      "perf": "high",
+      "motion": "full",
+      "blur": "full",
+      "lowEnd": false,
+      "frames": 41,
+      "avgFrameMs": 17.9,
+      "droppedFrames": 1
+    },
+    "auto": {
+      "perf": "high",
+      "motion": "full",
+      "blur": "full",
+      "lowEnd": false,
+      "frames": 5,
+      "avgFrameMs": 187.5,
+      "droppedFrames": 3
+    },
+    "smooth": {
+      "perf": "low",
+      "motion": "reduced",
+      "blur": "none",
+      "lowEnd": true,
+      "frames": 13,
+      "avgFrameMs": 59.7,
+      "droppedFrames": 4
+    }
+  }
+}

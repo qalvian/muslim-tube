@@ -1,0 +1,32 @@
+{
+  "rules": {
+    "suspended": {
+      ".read": false,
+      ".write": false
+    },
+    "appConfig": {
+      ".read": true,
+      ".write": false
+    },
+    "likes": {
+      "$postId": {
+        "$uid": {
+          ".read": "auth != null && auth.uid == $uid",
+          ".write": "auth != null && auth.uid == $uid && $postId.length > 0 && $postId.length <= 128 && !$postId.contains('.') && !$postId.contains('#') && !$postId.contains('$') && !$postId.contains('[') && !$postId.contains(']') && root.child('suspended').child(auth.uid).val() !== true && ((!data.exists() && newData.val() === true && newData.parent().parent().parent().child('likeCounts').child($postId).val() === (root.child('likeCounts').child($postId).exists() ? root.child('likeCounts').child($postId).val() + 1 : 1)) || (data.exists() && !newData.exists() && newData.parent().parent().parent().child('likeCounts').child($postId).val() === root.child('likeCounts').child($postId).val() - 1))",
+          ".validate": "newData.isBoolean()"
+        }
+      }
+    },
+    "likeCounts": {
+      "$postId": {
+        ".read": "auth != null",
+        ".write": "auth != null && $postId.length > 0 && $postId.length <= 128 && root.child('suspended').child(auth.uid).val() !== true && newData.isNumber() && newData.val() >= 0 && newData.val() % 1 === 0 && ((newData.val() === (data.exists() ? data.val() + 1 : 1) && !root.child('likes').child($postId).child(auth.uid).exists() && newData.parent().parent().child('likes').child($postId).child(auth.uid).val() === true) || (data.exists() && newData.val() === data.val() - 1 && root.child('likes').child($postId).child(auth.uid).exists() && !newData.parent().parent().child('likes').child($postId).child(auth.uid).exists()))",
+        ".validate": "newData.isNumber() && newData.val() >= 0"
+      }
+    },
+    "$other": {
+      ".read": false,
+      ".write": false
+    }
+  }
+}

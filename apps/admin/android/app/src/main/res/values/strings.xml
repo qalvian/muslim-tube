@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MuslimTube Admin</string>
+    <string name="title_activity_main">MuslimTube Admin</string>
+    <string name="package_name">com.muslimtube.admin</string>
+    <string name="custom_url_scheme">com.muslimtube.admin</string>
+</resources>

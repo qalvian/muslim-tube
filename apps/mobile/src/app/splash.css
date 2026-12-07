@@ -1,0 +1,113 @@
+.mt-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  overflow: hidden;
+  will-change: clip-path, opacity;
+  animation: mt-splash-reveal 400ms var(--ease-out) 660ms forwards;
+}
+
+.mt-splash__blob {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.mt-splash__blob--mint {
+  width: 340px;
+  height: 340px;
+  top: 12%;
+  inset-inline-start: -70px;
+  background: radial-gradient(circle, rgba(221, 241, 230, 0.95) 0%, rgba(221, 241, 230, 0) 70%);
+  animation: mt-blob-mint 1.05s var(--ease-out) forwards;
+}
+
+.mt-splash__blob--emerald {
+  width: 300px;
+  height: 300px;
+  bottom: 10%;
+  inset-inline-end: -60px;
+  background: radial-gradient(circle, rgba(14, 159, 114, 0.16) 0%, rgba(14, 159, 114, 0) 70%);
+  animation: mt-blob-emerald 1.05s var(--ease-out) forwards;
+}
+
+.mt-splash__brand {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.mt-splash__logo {
+  width: 84px;
+  height: 112px;
+  object-fit: contain;
+  filter: drop-shadow(0 12px 28px rgba(15, 60, 40, 0.12));
+}
+
+.mt-splash__title {
+  font-size: var(--text-xl);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+}
+
+@keyframes mt-blob-mint {
+  0% {
+    transform: translate3d(-16px, 14px, 0) scale(0.84);
+    opacity: 0.35;
+  }
+  100% {
+    transform: translate3d(22px, -10px, 0) scale(1.12);
+    opacity: 1;
+  }
+}
+
+@keyframes mt-blob-emerald {
+  0% {
+    transform: translate3d(16px, -14px, 0) scale(0.84);
+    opacity: 0.25;
+  }
+  100% {
+    transform: translate3d(-20px, 12px, 0) scale(1.1);
+    opacity: 0.95;
+  }
+}
+
+@keyframes mt-splash-reveal {
+  0% {
+    clip-path: circle(120% at 50% 50%);
+    opacity: 1;
+  }
+  100% {
+    clip-path: circle(0% at 50% 50%);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mt-splash {
+    animation: mt-splash-fade 260ms ease-out 220ms forwards;
+  }
+
+  .mt-splash__blob {
+    animation: none;
+  }
+
+  @keyframes mt-splash-fade {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+}
