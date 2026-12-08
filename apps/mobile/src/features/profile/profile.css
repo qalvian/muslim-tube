@@ -1,0 +1,144 @@
+.mt-profile-root {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mt-profile-customize-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mt-profile-customize-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--stroke);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 700;
+  box-shadow: var(--shadow-sm);
+}
+
+.mt-profile-shortcuts-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mt-profile-shortcut-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 68px;
+  padding: 10px 8px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--stroke);
+  box-shadow: var(--shadow-sm);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* Toy Pop 3D Theme — tactile candy 3D buttons & vibrant playful borders */
+.mt-profile-root[data-profile-theme='toy'] .mt-card {
+  border-radius: 20px;
+  border: 2px solid rgba(16, 25, 21, 0.14);
+  border-bottom: 5px solid rgba(13, 148, 104, 0.34);
+  box-shadow: 0 6px 14px rgba(10, 24, 18, 0.08);
+}
+
+.mt-profile-root[data-profile-theme='toy'] .mt-btn,
+.mt-profile-root[data-profile-theme='toy'] .mt-icon-btn--surface,
+.mt-profile-root[data-profile-theme='toy'] .mt-profile-shortcut-btn,
+.mt-profile-root[data-profile-theme='toy'] .mt-profile-customize-pill {
+  border-radius: 16px;
+  border: 2px solid rgba(16, 25, 21, 0.16);
+  border-bottom-width: 4.5px;
+  box-shadow: none;
+  transition: transform 90ms ease-out, border-bottom-width 90ms ease-out;
+}
+
+.mt-profile-root[data-profile-theme='toy'] .mt-btn:active:not(:disabled),
+.mt-profile-root[data-profile-theme='toy'] .mt-icon-btn--surface:active:not(:disabled),
+.mt-profile-root[data-profile-theme='toy'] .mt-profile-shortcut-btn:active,
+.mt-profile-root[data-profile-theme='toy'] .mt-profile-customize-pill:active {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+.mt-profile-root[data-profile-theme='toy'] .mt-profile-shortcut-btn {
+  background: #f0fdf7;
+  border-color: rgba(13, 148, 104, 0.32);
+  border-bottom-color: #0d9468;
+  color: #07593e;
+}
+
+.mt-profile-root[data-profile-theme='toy'] .mt-profile-tablist {
+  border-radius: 18px;
+  padding: 5px;
+  border: 2px solid rgba(16, 25, 21, 0.14);
+  border-bottom-width: 4px;
+}
+
+.mt-profile-root[data-profile-theme='toy'] .mt-profile-tab--active {
+  background: #0d9468 !important;
+  color: #ffffff !important;
+  border-bottom: 3px solid #065f46;
+}
+
+/* Liquid Glass Profile Theme */
+.mt-profile-root[data-profile-theme='liquid'] .mt-card,
+.mt-profile-root[data-profile-theme='liquid'] .mt-profile-shortcut-btn,
+.mt-profile-root[data-profile-theme='liquid'] .mt-profile-tablist {
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.86) 0%, rgba(240, 248, 244, 0.72) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 8px 22px rgba(10, 24, 18, 0.08);
+}
+
+html:not([data-perf='low']) .mt-profile-root[data-profile-theme='liquid'] .mt-card,
+html:not([data-perf='low']) .mt-profile-root[data-profile-theme='liquid'] .mt-profile-shortcut-btn {
+  -webkit-backdrop-filter: blur(16px) saturate(145%);
+  backdrop-filter: blur(16px) saturate(145%);
+}
+
+/* Emerald Royale Profile Theme */
+.mt-profile-root[data-profile-theme='royal'] .mt-profile-identity-card {
+  background: linear-gradient(145deg, #062b1f 0%, #0b5a3f 62%, #0e7a57 100%);
+  border: 1px solid rgba(250, 204, 21, 0.42);
+  color: #ffffff;
+}
+
+.mt-profile-root[data-profile-theme='royal'] .mt-profile-identity-card h1,
+.mt-profile-root[data-profile-theme='royal'] .mt-profile-identity-card p {
+  color: #ffffff !important;
+}
+
+.mt-profile-root[data-profile-theme='royal'] .mt-profile-identity-card .mt-icon-btn--surface {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+}
+
+.mt-profile-root[data-profile-theme='royal'] .mt-profile-identity-card .mt-btn--danger {
+  background: rgba(254, 226, 226, 0.95);
+  border-color: rgba(254, 202, 202, 0.85);
+  color: #991b1b;
+}
+
+.mt-profile-root[data-profile-theme='royal'] .mt-profile-shortcut-btn {
+  background: #fafcf9;
+  border-color: rgba(185, 138, 46, 0.34);
+  color: #0b261d;
+}

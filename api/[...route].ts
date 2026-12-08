@@ -4,10 +4,10 @@ import {
   CURRENT_APP_VERSION,
   REELS_RING_BUCKETS,
   bucketToAnchor,
-  fisherYatesShuffle,
   generateReelRandKey,
   normalizeBucket,
   pickRandomBucket,
+  shuffleDiverseCreators,
   DEFAULT_APP_PUBLIC_CONFIG,
   MAX_IMAGE_BYTES,
   OFFICIAL_SUPERADMIN_NAME,
@@ -225,7 +225,7 @@ async function maybeBackfillLegacyReelsRandKeys(
 ): Promise<void> {
   const now = Date.now();
   if (now < reelsBackfillExhaustedUntil) return;
-  if (now - lastReelsBackfillAt < 90_000) return;
+  if (now - lastReelsBackfillAt < 45_000) return;
   lastReelsBackfillAt = now;
 
   try {
@@ -233,23 +233,23 @@ async function maybeBackfillLegacyReelsRandKeys(
       .collection('reels')
       .where('active', '==', true)
       .orderBy('createdAt', 'desc')
-      .limit(120);
+      .limit(280);
     if (reelsBackfillCursor !== null) {
       q = q.startAfter(reelsBackfillCursor);
     }
     const snap = await q.get();
     if (snap.empty) {
       reelsBackfillCursor = null;
-      reelsBackfillExhaustedUntil = now + 10 * 60_000;
+      reelsBackfillExhaustedUntil = now + 5 * 60_000;
       return;
     }
 
     const stamped = await stampMissingRandKeys(db, snap.docs);
     const lastCreated = snap.docs[snap.docs.length - 1]?.data()?.createdAt;
-    if (snap.docs.length < 120) {
+    if (snap.docs.length < 280) {
       reelsBackfillCursor = null;
       if (stamped.size === 0) {
-        reelsBackfillExhaustedUntil = now + 10 * 60_000;
+        reelsBackfillExhaustedUntil = now + 5 * 60_000;
       }
     } else if (typeof lastCreated === 'number') {
       reelsBackfillCursor = lastCreated;
@@ -863,7 +863,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
 
       const cachedBucket = hasExplicitBucket ? publicReelsBucketCache.get(bucket) : undefined;
       if (cachedBucket && cachedBucket.expiresAt > now) {
-        const shuffledReels = fisherYatesShuffle(cachedBucket.orderedReels);
+        const shuffledReels = shuffleDiverseCreators(
+          cachedBucket.orderedReels as Array<{
+            channelTitle?: string;
+            submittedBy?: string;
+            submittedByName?: string;
+          }>,
+        );
         sendJsonWithEtag(
           req,
           res,
@@ -896,35 +902,41 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       let maxCreatedAt: number | null = null;
 
       try {
-        const fetchLimit = PUBLIC_REELS_BUCKET_SLICE_SIZE + 1;
-        const snap1 = await db
-          .collection('reels')
-          .where('active', '==', true)
-          .orderBy('randKey', 'asc')
-          .startAt(anchor)
-          .limit(fetchLimit)
-          .get();
+        // Sample 6 evenly-spaced spokes around the [0, 1) randKey circle so every Page 1 spans different upload clusters
+        const spokeOffsets = [0, 5, 11, 16, 21, 27];
+        const spokeSnaps = await Promise.all(
+          spokeOffsets.map((off) => {
+            const spokeAnchor = bucketToAnchor((bucket + off) % REELS_RING_BUCKETS, REELS_RING_BUCKETS);
+            return db
+              .collection('reels')
+              .where('active', '==', true)
+              .orderBy('randKey', 'asc')
+              .startAt(spokeAnchor)
+              .limit(4)
+              .get();
+          }),
+        );
 
-        let snap2Docs: Array<FirebaseFirestore.QueryDocumentSnapshot> = [];
-        if (snap1.docs.length < fetchLimit && anchor > 0) {
-          const snap2 = await db
-            .collection('reels')
-            .where('active', '==', true)
-            .orderBy('randKey', 'asc')
-            .endBefore(anchor)
-            .limit(fetchLimit - snap1.docs.length)
-            .get();
-          snap2Docs = snap2.docs;
+        const seenIds = new Set<string>();
+        const seenYt = new Set<string>();
+        const combined: Array<FirebaseFirestore.QueryDocumentSnapshot> = [];
+        for (const s of spokeSnaps) {
+          for (const d of s.docs) {
+            const yt = typeof d.data()?.youtubeId === 'string' ? String(d.data().youtubeId) : '';
+            if (seenIds.has(d.id) || (yt && seenYt.has(yt))) continue;
+            seenIds.add(d.id);
+            if (yt) seenYt.add(yt);
+            combined.push(d);
+          }
         }
 
-        const combined = [...snap1.docs, ...snap2Docs];
-        // Guard against cold start / partially backfilled libraries where legacy docs lack randKey
+        // Guard against partially backfilled libraries where older creator batches still lack randKey
         if (combined.length < PUBLIC_REELS_BUCKET_SLICE_SIZE) {
           const unkeyedProbe = await db
             .collection('reels')
             .where('active', '==', true)
             .orderBy('createdAt', 'desc')
-            .limit(30)
+            .limit(40)
             .get();
           const hasUnkeyed = unkeyedProbe.docs.some((d) => typeof d.data()?.randKey !== 'number');
           if (hasUnkeyed) {
@@ -932,31 +944,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
           }
         }
 
-        const seenIds = new Set<string>();
-        const seenYt = new Set<string>();
-        const dedupedCombined = combined.filter((d) => {
-          const yt = typeof d.data()?.youtubeId === 'string' ? String(d.data().youtubeId) : '';
-          if (seenIds.has(d.id) || (yt && seenYt.has(yt))) return false;
-          seenIds.add(d.id);
-          if (yt) seenYt.add(yt);
-          return true;
-        });
+        hasMore = combined.length > 0;
+        orderedDocs = shuffleDiverseCreators(
+          combined.map((d) => ({
+            doc: d,
+            channelTitle: String(d.data()?.channelTitle ?? ''),
+            submittedBy: String(d.data()?.submittedBy ?? ''),
+            submittedByName: String(d.data()?.submittedByName ?? ''),
+          })),
+        )
+          .slice(0, PUBLIC_REELS_BUCKET_SLICE_SIZE)
+          .map((x) => x.doc);
 
-        hasMore = dedupedCombined.length > PUBLIC_REELS_BUCKET_SLICE_SIZE;
-        orderedDocs = dedupedCombined.slice(0, PUBLIC_REELS_BUCKET_SLICE_SIZE);
-
-        if (snap2Docs.length > 0 || (snap1.docs.length <= PUBLIC_REELS_BUCKET_SLICE_SIZE && anchor <= 0)) {
-          phase = 2;
-        } else if (snap1.docs.length <= PUBLIC_REELS_BUCKET_SLICE_SIZE) {
-          phase = 2;
-        } else {
-          phase = 1;
-        }
-        const lastDocData = orderedDocs[orderedDocs.length - 1]?.data();
-        cursorRandKey = typeof lastDocData?.randKey === 'number' ? lastDocData.randKey : null;
+        phase = 1;
+        cursorRandKey = null;
         void maybeBackfillLegacyReelsRandKeys(db);
       } catch {
-        // Fallback when composite index (active, randKey) isn't built yet or legacy docs need randKey
+        // Multi-spoke stratified sampling across [minCreatedAt, maxCreatedAt] so bulk upload batches of one creator mix cleanly
         mode = 'createdAt_fallback';
         const bounds = await getActiveReelsCreatedAtBounds(db);
         minCreatedAt = bounds.minCreatedAt;
@@ -965,7 +969,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
 
         const slicePromises: Array<Promise<FirebaseFirestore.QuerySnapshot>> = [];
         if (span > 60_000) {
-          const offsets = [0, 11, 21];
+          const offsets = [0, 3, 7, 11, 15, 19, 23, 28];
           for (const off of offsets) {
             const frac = ((bucket + off) % REELS_RING_BUCKETS) / REELS_RING_BUCKETS;
             const probeTs = Math.floor(maxCreatedAt - frac * span) + 1;
@@ -975,7 +979,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
                 .where('active', '==', true)
                 .orderBy('createdAt', 'desc')
                 .startAfter(probeTs)
-                .limit(15)
+                .limit(4)
                 .get(),
             );
           }
@@ -985,7 +989,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
               .collection('reels')
               .where('active', '==', true)
               .orderBy('createdAt', 'desc')
-              .limit(45)
+              .limit(60)
               .get(),
           );
         }
@@ -1006,7 +1010,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         stampedNow = await stampMissingRandKeys(db, pool).catch(() => new Map<string, number>());
         void maybeBackfillLegacyReelsRandKeys(db);
 
-        const shuffledPool = fisherYatesShuffle(pool);
+        const shuffledPool = shuffleDiverseCreators(
+          pool.map((d) => ({
+            doc: d,
+            channelTitle: String(d.data()?.channelTitle ?? ''),
+            submittedBy: String(d.data()?.submittedBy ?? ''),
+            submittedByName: String(d.data()?.submittedByName ?? ''),
+          })),
+        ).map((x) => x.doc);
         hasMore = shuffledPool.length > PUBLIC_REELS_BUCKET_SLICE_SIZE || span > 60_000;
         orderedDocs = shuffledPool.slice(0, PUBLIC_REELS_BUCKET_SLICE_SIZE);
       }
@@ -1084,7 +1095,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         });
       }
 
-      const reels = fisherYatesShuffle(orderedReels);
+      const reels = shuffleDiverseCreators(
+        orderedReels as Array<{
+          channelTitle?: string;
+          submittedBy?: string;
+          submittedByName?: string;
+        }>,
+      );
       const payload = {
         reels,
         hasMore,

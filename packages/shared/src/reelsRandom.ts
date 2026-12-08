@@ -74,6 +74,83 @@ export function dedupeReelsAgainstSession<T extends SessionDedupeItem>(
   return accepted;
 }
 
+export interface CreatorTaggedItem {
+  channelTitle?: string;
+  submittedBy?: string;
+  submittedByName?: string;
+}
+
+export function normalizeCreatorKey(item: CreatorTaggedItem): string {
+  const ch = typeof item.channelTitle === 'string' ? item.channelTitle.trim().toLowerCase() : '';
+  if (ch && ch !== 'youtube') return `ch:${ch}`;
+  const sub = typeof item.submittedBy === 'string' ? item.submittedBy.trim().toLowerCase() : '';
+  if (sub) return `sub:${sub}`;
+  const name = typeof item.submittedByName === 'string' ? item.submittedByName.trim().toLowerCase() : '';
+  if (name) return `name:${name}`;
+  return 'unknown';
+}
+
+/**
+ * Shuffles Reels randomly while preventing consecutive same-creator streaks whenever
+ * multiple creators are present in the batch.
+ */
+export function shuffleDiverseCreators<T extends CreatorTaggedItem>(items: readonly T[]): T[] {
+  if (items.length <= 2) return fisherYatesShuffle(items);
+
+  const randomized = fisherYatesShuffle(items);
+  const pools = new Map<string, T[]>();
+  for (const item of randomized) {
+    const key = normalizeCreatorKey(item);
+    const list = pools.get(key);
+    if (list) list.push(item);
+    else pools.set(key, [item]);
+  }
+
+  if (pools.size <= 1) return randomized;
+
+  const result: T[] = [];
+  let lastCreator: string | null = null;
+  let secondLastCreator: string | null = null;
+
+  while (result.length < randomized.length) {
+    const allKeys = Array.from(pools.keys()).filter((k) => (pools.get(k)?.length ?? 0) > 0);
+    if (allKeys.length === 0) break;
+
+    let candidates = allKeys.filter((k) => k !== lastCreator && k !== secondLastCreator);
+    if (candidates.length === 0) {
+      candidates = allKeys.filter((k) => k !== lastCreator);
+    }
+    if (candidates.length === 0) {
+      candidates = allKeys;
+    }
+
+    // Random weighted choice proportional to remaining items keeps diversity smooth without tail clumping
+    let totalWeight = 0;
+    for (const k of candidates) {
+      totalWeight += pools.get(k)!.length;
+    }
+    let roll = generateReelRandKey() * totalWeight;
+    let chosenKey = candidates[0];
+    for (const k of candidates) {
+      roll -= pools.get(k)!.length;
+      if (roll <= 0) {
+        chosenKey = k;
+        break;
+      }
+    }
+
+    const bucket = pools.get(chosenKey)!;
+    const picked = bucket.pop()!;
+    if (bucket.length === 0) pools.delete(chosenKey);
+
+    result.push(picked);
+    secondLastCreator = lastCreator;
+    lastCreator = chosenKey;
+  }
+
+  return result;
+}
+
 export interface RingPhaseState {
   anchor: number;
   phase: 1 | 2;

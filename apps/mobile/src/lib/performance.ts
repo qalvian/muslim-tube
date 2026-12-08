@@ -5,6 +5,7 @@ import { resumeRtdbInForeground, suspendRtdbInBackground } from './rtdb';
 
 export type PerfTier = 'high' | 'mid' | 'low';
 export type GlassStyle = 'liquid' | 'frosted' | 'solid';
+export type NavStylePreference = 'auto' | 'liquid' | 'glass' | 'solid';
 
 interface NavigatorWithCapabilities extends Navigator {
   deviceMemory?: number;
@@ -28,14 +29,36 @@ export interface DevicePerfHardwareInfo {
 
 interface DevicePerfPlugin {
   getHardwareInfo(): Promise<DevicePerfHardwareInfo>;
+  setAppIcon(opts: { iconId: string }): Promise<{ applied: string }>;
 }
 
 const DevicePerf = registerPlugin<DevicePerfPlugin>('DevicePerf');
 
+const SETTINGS_STORAGE_KEY = 'mt_app_settings_v2';
 const listeners = new Set<() => void>();
 let probeDowngraded = false;
 let nativeHardware: DevicePerfHardwareInfo | null = null;
 let initialized = false;
+let navPref: NavStylePreference = readStoredNavPreference();
+
+function readStoredNavPreference(): NavStylePreference {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return 'auto';
+    const parsed = JSON.parse(raw) as { navStyle?: unknown };
+    if (
+      parsed.navStyle === 'liquid' ||
+      parsed.navStyle === 'glass' ||
+      parsed.navStyle === 'solid' ||
+      parsed.navStyle === 'auto'
+    ) {
+      return parsed.navStyle;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'auto';
+}
 
 function parseAndroidMajorFromUA(): number | null {
   if (typeof navigator === 'undefined') return null;
@@ -51,9 +74,9 @@ export function prefersReducedMotion(): boolean {
 }
 
 /**
- * Resolves effective Android SDK level (or web UA estimate) to choose between
- * solid bold colors (Android <= 10 / low-RAM / battery saver), balanced frosted glass
- * (Android 11 / mid RAM), and tuned iOS-style Liquid Glass (Android 12+ / >= 4 GB RAM).
+ * Resolves effective Android SDK level (or web UA estimate) to select solid colors
+ * (Android <= 10 / low-RAM / battery saver), crisp frosted glass (Android 11),
+ * or tuned iOS-style Liquid Glass (Android 12+ / Android 15-17+ flagships like S25 Ultra).
  */
 export function getDetectedAndroidSdk(): number | null {
   if (typeof nativeHardware?.sdkInt === 'number' && nativeHardware.sdkInt > 0) {
@@ -61,7 +84,9 @@ export function getDetectedAndroidSdk(): number | null {
   }
   const major = parseAndroidMajorFromUA();
   if (major === null) return null;
-  if (major >= 15) return 35;
+  if (major >= 17) return 37;
+  if (major === 16) return 36;
+  if (major === 15) return 35;
   if (major === 14) return 34;
   if (major === 13) return 33;
   if (major === 12) return 31;
@@ -73,13 +98,9 @@ export function getDetectedAndroidSdk(): number | null {
 export function isLowEndHardware(): boolean {
   const nav = navigator as NavigatorWithCapabilities;
   if (nativeHardware?.isLowRamDevice || nativeHardware?.powerSaveMode) return true;
-  if (typeof nativeHardware?.memoryClassMb === 'number' && nativeHardware.memoryClassMb <= 128) {
-    return true;
-  }
-  if (typeof nativeHardware?.totalMemMb === 'number' && nativeHardware.totalMemMb > 0 && nativeHardware.totalMemMb <= 3072) {
-    return true;
-  }
-  if (typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 2) {
+  if (typeof nativeHardware?.totalMemMb === 'number' && nativeHardware.totalMemMb > 0) {
+    if (nativeHardware.totalMemMb <= 3072) return true;
+  } else if (typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 2) {
     return true;
   }
   if (typeof navigator.hardwareConcurrency === 'number' && navigator.hardwareConcurrency <= 2) {
@@ -91,45 +112,75 @@ export function isLowEndHardware(): boolean {
   return false;
 }
 
-function computeResolvedTier(): PerfTier {
+function computeResolvedTier(override = navPref): PerfTier {
+  if (override === 'solid') return 'low';
+  if (override === 'glass') return 'mid';
+  if (override === 'liquid') return 'high';
+
   const reducedMotion = prefersReducedMotion();
   const nav = navigator as NavigatorWithCapabilities;
   const conn = nav.connection;
   const slowNet = Boolean(conn?.effectiveType === 'slow-2g' || conn?.effectiveType === '2g');
-  const mem = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : 6;
-  const cores = typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 6;
   const sdkInt = getDetectedAndroidSdk();
+  const hasKnownTotalRam = typeof nativeHardware?.totalMemMb === 'number' && nativeHardware.totalMemMb > 0;
+  const physicalRamMb = hasKnownTotalRam ? nativeHardware!.totalMemMb! : (nav.deviceMemory ?? 8) * 1024;
+  const cores = typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 8;
 
-  // Battery saver, low-RAM Go devices, reduced-motion, or Android 10 and older -> bold solid mode
+  // Battery saver, low-RAM Go devices, reduced-motion, or Android 10 & older -> bold solid colors
   if (isLowEndHardware() || reducedMotion || (sdkInt !== null && sdkInt < 30)) {
     return 'low';
   }
 
-  // Android 11 (SDK 30), <= 4 GB RAM, <= 4 CPU cores, slow cellular, or dropped startup frames -> lite frosted
+  // Flagship override: Android 13+ / API 33+ with > 5.5 GB physical RAM & not power saver -> always Liquid Glass!
+  // Note: Do NOT check Dalvik getMemoryClass() <= 256 because S25 Ultra reports 256 MB per-process heap cap.
+  if (sdkInt !== null && sdkInt >= 33 && physicalRamMb >= 5500) {
+    return 'high';
+  }
+
+  // Android 11 (SDK 30), <= 4 GB real RAM, <= 4 CPU cores, slow cellular, or dropped startup frames -> crisp frosted
+  const lowMidRam = hasKnownTotalRam ? physicalRamMb <= 4200 : physicalRamMb < 4096;
   if (
     (sdkInt !== null && sdkInt === 30) ||
     slowNet ||
-    mem <= 4 ||
-    cores <= 4 ||
-    (typeof nativeHardware?.totalMemMb === 'number' &&
-      nativeHardware.totalMemMb > 0 &&
-      nativeHardware.totalMemMb <= 4200) ||
-    (typeof nativeHardware?.memoryClassMb === 'number' && nativeHardware.memoryClassMb <= 256)
+    lowMidRam ||
+    cores <= 4
   ) {
     return probeDowngraded ? 'low' : 'mid';
   }
 
-  // Android 12+ (SDK >= 31) with healthy memory & CPU (or desktop) -> tuned Liquid Glass
+  // Android 12+ (SDK >= 31) with healthy hardware or desktop -> tuned Liquid Glass
   return probeDowngraded ? 'mid' : 'high';
 }
 
-export function getResolvedGlassStyle(tier = getPerfTier()): GlassStyle {
+export function getResolvedGlassStyle(tier = getPerfTier(), override = navPref): GlassStyle {
+  if (override === 'solid') return 'solid';
+  if (override === 'glass') return 'frosted';
+  if (override === 'liquid') return 'liquid';
   if (tier === 'low') return 'solid';
   const sdkInt = getDetectedAndroidSdk();
   if (tier === 'high' && (sdkInt === null || sdkInt >= 31)) {
     return 'liquid';
   }
   return 'frosted';
+}
+
+export function applyNavStylePreference(pref: NavStylePreference): PerfTier {
+  navPref = pref;
+  if (pref !== 'auto') {
+    probeDowngraded = false;
+  }
+  const tier = computeResolvedTier(pref);
+  applyAttributes(tier);
+  return tier;
+}
+
+export async function applyNativeAppIcon(iconId: string): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await DevicePerf.setAppIcon({ iconId });
+  } catch {
+    // Best-effort when running on older builds or web preview
+  }
 }
 
 export function getAdaptiveAppearanceSummary(): {
@@ -139,7 +190,7 @@ export function getAdaptiveAppearanceSummary(): {
   detail: string;
 } {
   const tier = getPerfTier();
-  const glassStyle = getResolvedGlassStyle(tier);
+  const glassStyle = getResolvedGlassStyle(tier, navPref);
   const sdk = getDetectedAndroidSdk();
   const osTag = nativeHardware?.androidRelease
     ? `Android ${nativeHardware.androidRelease}`
@@ -147,12 +198,37 @@ export function getAdaptiveAppearanceSummary(): {
       ? `Android API ${sdk}`
       : 'This device';
 
+  if (navPref !== 'auto') {
+    if (glassStyle === 'liquid') {
+      return {
+        tier,
+        glassStyle,
+        label: 'Liquid Morphism (Custom)',
+        detail: 'iOS-style refractive liquid glass active with battery-safe GPU blur.',
+      };
+    }
+    if (glassStyle === 'frosted') {
+      return {
+        tier,
+        glassStyle,
+        label: 'Glass Morphism (Custom)',
+        detail: 'Balanced frosted glass enabled on navbars & overlays.',
+      };
+    }
+    return {
+      tier,
+      glassStyle,
+      label: 'Solid Colors (Custom)',
+      detail: 'Zero-blur bold solid colors active for maximum battery life.',
+    };
+  }
+
   if (nativeHardware?.powerSaveMode) {
     return {
       tier,
       glassStyle,
-      label: 'Bold Solid · Battery Saver',
-      detail: 'OS Battery Saver is active — blur and heavy animations are paused to save power.',
+      label: 'Solid Colors · Battery Saver',
+      detail: 'OS Battery Saver is active — blur and heavy effects paused automatically.',
     };
   }
   if (glassStyle === 'liquid') {
@@ -160,22 +236,22 @@ export function getAdaptiveAppearanceSummary(): {
       tier,
       glassStyle,
       label: `Liquid Glass · ${osTag}`,
-      detail: 'Balanced translucent depth enabled automatically with strict background power limits.',
+      detail: 'Flagship iOS-style liquid morphism enabled automatically.',
     };
   }
   if (glassStyle === 'frosted') {
     return {
       tier,
       glassStyle,
-      label: `Crisp Frosted · ${osTag}`,
-      detail: 'Lightweight translucent surfaces tuned for steady battery and smooth scrolling.',
+      label: `Crisp Glass · ${osTag}`,
+      detail: 'Lightweight frosted translucency tuned for steady battery.',
     };
   }
   return {
     tier,
     glassStyle,
-    label: `Bold Solid Colors · ${osTag}`,
-    detail: 'Blur disabled automatically in favor of bold crisp colors and maximum battery life.',
+    label: `Bold Solid · ${osTag}`,
+    detail: 'Blur disabled automatically in favor of bold crisp colors and maximum battery.',
   };
 }
 
@@ -183,12 +259,12 @@ function applyAttributes(tier: PerfTier): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   const reducedMotion = prefersReducedMotion();
-  const glassStyle = getResolvedGlassStyle(tier);
+  const glassStyle = getResolvedGlassStyle(tier, navPref);
 
   root.dataset.perf = tier;
   root.dataset.glassStyle = glassStyle;
   root.dataset.motion = reducedMotion || tier === 'low' ? 'reduced' : 'full';
-  root.dataset.blur = tier === 'high' ? 'full' : tier === 'mid' ? 'lite' : 'none';
+  root.dataset.blur = glassStyle === 'liquid' ? 'full' : glassStyle === 'frosted' ? 'lite' : 'none';
   root.classList.toggle('low-end', tier === 'low');
 
   listeners.forEach((fn) => fn());
@@ -199,7 +275,7 @@ export function getPerfTier(): PerfTier {
     const val = document.documentElement.dataset.perf;
     if (val === 'high' || val === 'mid' || val === 'low') return val;
   }
-  return computeResolvedTier();
+  return computeResolvedTier(navPref);
 }
 
 export function usePerfTier(): PerfTier {
@@ -230,24 +306,25 @@ function refreshNativeHardwareInfo(): void {
   void DevicePerf.getHardwareInfo()
     .then((info) => {
       nativeHardware = info;
-      applyAttributes(computeResolvedTier());
+      applyAttributes(computeResolvedTier(navPref));
     })
     .catch(() => {});
 }
 
 /**
- * Automatically selects Liquid Glass, Frosted Lite, or Bold Solid appearance & battery tier
- * based on Android SDK version, RAM, OS Battery Saver status, network saver, and startup smoothness.
+ * Automatically selects Liquid Glass, Crisp Glass, or Bold Solid appearance & battery tier
+ * based on Android SDK version, physical RAM, OS Battery Saver status, or user override.
  */
 export function initLowEndModeDetection(): void {
-  applyAttributes(computeResolvedTier());
+  navPref = readStoredNavPreference();
+  applyAttributes(computeResolvedTier(navPref));
   refreshNativeHardwareInfo();
 
   if (initialized) return;
   initialized = true;
 
   const mql = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-  const onEnvChange = () => applyAttributes(computeResolvedTier());
+  const onEnvChange = () => applyAttributes(computeResolvedTier(navPref));
   mql?.addEventListener?.('change', onEnvChange);
 
   const nav = navigator as NavigatorWithCapabilities;
@@ -281,8 +358,8 @@ export function initLowEndModeDetection(): void {
     });
   }
 
-  // Skip frame probe if already on lowest tier or battery saver
-  if (getPerfTier() === 'low') {
+  // Skip startup frame probe if already on lowest tier or user picked explicit mode
+  if (getPerfTier() === 'low' || navPref !== 'auto') {
     return;
   }
 
@@ -310,7 +387,7 @@ export function initLowEndModeDetection(): void {
       requestAnimationFrame(probe);
     } else if ((slowFrames >= 2 || (measuredFrames >= 2 && avgFrameMs > 40)) && !probeDowngraded) {
       probeDowngraded = true;
-      applyAttributes(computeResolvedTier());
+      applyAttributes(computeResolvedTier(navPref));
     }
   };
 

@@ -24,19 +24,20 @@ import {
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { REPORT_REASONS, type PostRecord } from '@muslimtube/shared';
-import logoUrl from '@/assets/muslimtube.png';
 import { PromoSlidesCarousel } from '@/app/AppAnnouncementOverlays';
 import { Avatar, Button, Icon, Skeleton } from '@/design/components';
 import { useAuth } from '@/features/auth/authContext';
 import { useUploads } from '@/features/upload/uploadContext';
 import { apiRequest } from '@/lib/api';
 import { fetchAppPublicConfig, useAppPublicConfig } from '@/lib/appConfig';
+import { getAppIconPreview } from '@/lib/appIcons';
 import { getHiddenPostIds, hidePostLocal, isPostSaved, toggleSavedPost } from '@/lib/contentPrefs';
 import { getMockFeedPosts, removeMockPost } from '@/lib/devPreview';
 import { trackCost } from '@/lib/perfCostTracker';
 import { isDevPreviewEnabled, validateEnv } from '@/lib/env';
 import { getFirebaseDb } from '@/lib/firebase';
 import { haptics } from '@/lib/haptics';
+import { useAppSettings } from '@/lib/settings';
 import { useDialog } from '@/overlays';
 import { PostCard } from './PostCard';
 import { CommentsSheet } from './CommentsSheet';
@@ -92,6 +93,8 @@ export default function HomeFeed({
   const { user, profile, session } = useAuth();
   const { onPostCreatedVersion } = useUploads();
   const { sheet, confirm, toast, alert } = useDialog();
+  const appSettings = useAppSettings();
+  const brandLogoUrl = getAppIconPreview(appSettings.appIconId);
   const devPreview = isDevPreviewEnabled();
 
   const [posts, setPosts] = useState<PostRecord[]>(() => (devPreview ? getMockFeedPosts() : []));
@@ -115,7 +118,8 @@ export default function HomeFeed({
   const pullHapticFiredRef = useRef(false);
   const pullRafRef = useRef<number | null>(null);
   const pullIndicatorRef = useRef<HTMLDivElement>(null);
-  const pullLabelRef = useRef<HTMLSpanElement>(null);
+  const pullArcRef = useRef<SVGCircleElement>(null);
+  const pullGlyphRef = useRef<HTMLDivElement>(null);
   const pullFeedBodyRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const loadingMoreRef = useRef(false);
@@ -624,18 +628,28 @@ export default function HomeFeed({
   }, [alert, confirm, devPreview, isStaff, session?.suspended, sheet, toast, user]);
 
   const applyPullTransforms = useCallback((pull: number, animateReturn = false) => {
+    const progress = Math.min(1, Math.max(0, pull / 44));
+    const ready = pull >= 44;
     if (pullIndicatorRef.current) {
       if (animateReturn) {
-        pullIndicatorRef.current.style.transition = 'transform 180ms var(--ease-out), opacity 180ms var(--ease-out)';
+        pullIndicatorRef.current.style.transition =
+          'transform 200ms var(--ease-out), opacity 180ms var(--ease-out)';
       } else {
         pullIndicatorRef.current.style.transition = 'none';
       }
-      pullIndicatorRef.current.style.transform = `translate3d(0, ${Math.round(pull - 34)}px, 0)`;
-      pullIndicatorRef.current.style.opacity = pull > 2 ? String(Math.min(1, pull / 28)) : '0';
-      pullIndicatorRef.current.dataset.ready = pull >= 44 ? 'true' : 'false';
+      const scale = ready ? 1.08 : 0.72 + progress * 0.28;
+      pullIndicatorRef.current.style.transform = `translate3d(0, ${Math.round(pull - 36)}px, 0) scale(${scale.toFixed(3)})`;
+      pullIndicatorRef.current.style.opacity = pull > 2 ? String(Math.min(1, pull / 22)) : '0';
+      pullIndicatorRef.current.dataset.ready = ready ? 'true' : 'false';
     }
-    if (pullLabelRef.current) {
-      pullLabelRef.current.textContent = pull >= 44 ? 'Release to refresh' : 'Pull to refresh';
+    if (pullArcRef.current) {
+      const circumference = 75.4;
+      pullArcRef.current.style.strokeDashoffset = String(
+        Number((circumference * (1 - progress)).toFixed(2)),
+      );
+    }
+    if (pullGlyphRef.current) {
+      pullGlyphRef.current.style.transform = `rotate(${Math.round(progress * 210)}deg)`;
     }
     if (pullFeedBodyRef.current) {
       if (animateReturn) {
@@ -750,7 +764,13 @@ export default function HomeFeed({
       <header className="mt-topbar-wrap">
         <div className="mt-topbar glass">
           <div className="mt-topbar__brand">
-            <img src={logoUrl} alt="" width={24} height={30} style={{ objectFit: 'contain' }} />
+            <img
+              src={brandLogoUrl}
+              alt=""
+              width={26}
+              height={26}
+              style={{ objectFit: 'cover', borderRadius: appSettings.appIconId === 'classic' ? '6px' : '8px' }}
+            />
             <span className="mt-topbar__title">MuslimTube</span>
           </div>
           <button
@@ -765,9 +785,35 @@ export default function HomeFeed({
       </header>
 
       <div ref={pullIndicatorRef} className="mt-pull-floating" aria-hidden="true">
-        <span className="mt-pull-pill">
-          <span ref={pullLabelRef}>Pull to refresh</span>
-        </span>
+        <div className="mt-pull-orb">
+          <span className="mt-pull-orb__halo" />
+          <svg className="mt-pull-orb__ring" width="32" height="32" viewBox="0 0 32 32">
+            <circle
+              cx="16"
+              cy="16"
+              r="12"
+              fill="none"
+              stroke="rgba(13, 148, 104, 0.16)"
+              strokeWidth="2.6"
+            />
+            <circle
+              ref={pullArcRef}
+              cx="16"
+              cy="16"
+              r="12"
+              fill="none"
+              stroke="var(--emerald)"
+              strokeWidth="2.8"
+              strokeLinecap="round"
+              strokeDasharray="75.4"
+              strokeDashoffset="75.4"
+              transform="rotate(-90 16 16)"
+            />
+          </svg>
+          <div ref={pullGlyphRef} className="mt-pull-orb__core">
+            <Icon name="refresh" size={14} />
+          </div>
+        </div>
       </div>
 
       <div ref={pullFeedBodyRef} className="mt-page-content mt-pull-feed-body">

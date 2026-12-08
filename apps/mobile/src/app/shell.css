@@ -204,44 +204,67 @@
     background-color var(--t-med) var(--ease-out);
 }
 
-/* Android 12+ balanced iOS-style Liquid Glass navbar */
+/* Modern Android 12+ / Custom Liquid Morphism (iOS-style refractive navbars) */
 html[data-glass-style='liquid'] .mt-nav:not(.mt-nav--compact) {
   background: linear-gradient(168deg, rgba(255, 255, 255, 0.78) 0%, rgba(242, 248, 245, 0.62) 100%);
-  -webkit-backdrop-filter: blur(22px) saturate(170%);
-  backdrop-filter: blur(22px) saturate(170%);
-  border: 1px solid rgba(255, 255, 255, 0.75);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  backdrop-filter: blur(24px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.78);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
     inset 0 -1px 0 rgba(16, 25, 21, 0.05),
     0 12px 32px rgba(10, 24, 18, 0.12);
 }
 
-html[data-glass-style='liquid'] .mt-nav--compact {
-  background: linear-gradient(168deg, rgba(19, 30, 25, 0.68) 0%, rgba(11, 18, 15, 0.56) 100%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  backdrop-filter: blur(20px) saturate(160%);
-  border: 1px solid rgba(255, 255, 255, 0.22);
+html[data-glass-style='liquid'] .mt-nav--compact.glass-compact {
+  background: linear-gradient(168deg, rgba(16, 28, 23, 0.74) 0%, rgba(9, 16, 13, 0.62) 100%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  backdrop-filter: blur(24px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.26);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.22),
-    0 12px 30px rgba(4, 10, 7, 0.28);
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.24),
+    0 12px 30px rgba(4, 10, 7, 0.34);
 }
 
-/* Older Android / Low RAM / Battery Saver: Bold opaque solid bar with zero fog gradient or blur */
-html[data-perf='low'] .mt-nav-wrap--fog {
+/* Crisp Glass Morphism (Android 11 / Custom Frosted Glass) */
+html[data-glass-style='frosted'] .mt-nav:not(.mt-nav--compact) {
+  background: rgba(255, 255, 255, 0.9);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  backdrop-filter: blur(12px) saturate(135%);
+  border: 1px solid rgba(16, 25, 21, 0.16);
+}
+
+html[data-glass-style='frosted'] .mt-nav--compact.glass-compact {
+  background: rgba(14, 23, 19, 0.86);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  backdrop-filter: blur(12px) saturate(135%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 10px 26px rgba(4, 10, 7, 0.32);
+}
+
+/* Older Android / Low RAM / Battery Saver / Custom Solid: Zero blur, crisp opaque colors */
+html[data-perf='low'] .mt-nav-wrap--fog,
+html[data-glass-style='solid'] .mt-nav-wrap--fog {
   background: none;
 }
 
-html[data-perf='low'] .mt-nav:not(.mt-nav--compact) {
+html[data-perf='low'] .mt-nav:not(.mt-nav--compact),
+html[data-glass-style='solid'] .mt-nav:not(.mt-nav--compact) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   background: #ffffff;
-  border: 1.5px solid rgba(13, 148, 104, 0.28);
+  border: 1.5px solid rgba(13, 148, 104, 0.3);
   box-shadow: 0 4px 12px rgba(10, 20, 16, 0.12);
 }
 
-html[data-perf='low'] .mt-nav--compact {
-  background: #101a15;
-  border: 1.5px solid rgba(255, 255, 255, 0.22);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+html[data-perf='low'] .mt-nav--compact.glass-compact,
+html[data-glass-style='solid'] .mt-nav--compact.glass-compact {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: #101b16;
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.38);
 }
 
 .mt-nav--sleek {
@@ -273,8 +296,8 @@ html[data-perf='low'] .mt-nav--compact {
 }
 
 .mt-nav--compact {
-  height: 54px;
-  max-width: 326px;
+  height: 58px;
+  max-width: 332px;
   padding: 4px;
 }
 
@@ -284,7 +307,7 @@ html[data-perf='low'] .mt-nav--compact {
 
 .mt-nav--compact .mt-nav__item {
   min-height: 44px;
-  gap: 1px;
+  gap: 2px;
 }
 
 .mt-nav--compact .mt-nav__upload-btn {
@@ -311,42 +334,52 @@ html[data-perf='low'] .mt-nav--compact {
 
 html[data-glass-style='liquid'] .mt-nav:not(.mt-nav--compact) .mt-nav__indicator {
   background: linear-gradient(180deg, rgba(215, 244, 229, 0.94) 0%, rgba(190, 236, 213, 0.8) 100%);
-  border: 1px solid rgba(13, 148, 104, 0.2);
+  border: 1px solid rgba(13, 148, 104, 0.22);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.95),
     0 2px 6px rgba(13, 148, 104, 0.15);
 }
 
-html[data-glass-style='liquid'] .mt-nav--compact .mt-nav__indicator {
-  background: linear-gradient(180deg, rgba(16, 185, 129, 0.34) 0%, rgba(13, 148, 104, 0.24) 100%);
-  border: 1px solid rgba(110, 231, 183, 0.38);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+/* Smoked dark Reels active pill stays vivid across Liquid, Frosted Glass, AND Solid */
+.mt-nav--compact .mt-nav__indicator {
+  background: rgba(16, 185, 129, 0.32);
+  border: 1px solid rgba(110, 231, 183, 0.44);
 }
 
-html[data-perf='low'] .mt-nav__indicator {
+html[data-glass-style='liquid'] .mt-nav--compact .mt-nav__indicator {
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.42) 0%, rgba(13, 148, 104, 0.28) 100%);
+  border: 1px solid rgba(110, 231, 183, 0.48);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26);
+}
+
+html[data-perf='low'] .mt-nav__indicator,
+html[data-glass-style='solid'] .mt-nav__indicator {
   background: var(--emerald);
+  border: none;
   transition: none;
 }
 
-.mt-nav--compact .mt-nav__indicator {
-  background: var(--mint);
-}
-
 .mt-nav--compact .mt-nav__item {
-  color: rgba(255, 255, 255, 0.68);
+  color: rgba(255, 255, 255, 0.78);
 }
 
 .mt-nav--compact .mt-nav__item--active {
   color: #ffffff;
 }
 
-html[data-perf='low'] .mt-nav__item--active {
+html[data-perf='low'] .mt-nav__item--active,
+html[data-glass-style='solid'] .mt-nav__item--active {
   color: #ffffff;
 }
 
-html[data-glass-style='liquid'] .mt-nav--compact .mt-nav__upload-btn {
-  background: rgba(255, 255, 255, 0.94);
+.mt-nav--compact .mt-nav__label {
+  font-size: 9.5px;
+}
+
+.mt-nav--compact .mt-nav__upload-btn {
+  background: #ffffff;
   color: #0e1813;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
 }
 
 [dir='rtl'] .mt-nav__indicator {
@@ -376,10 +409,6 @@ html[data-glass-style='liquid'] .mt-nav--compact .mt-nav__upload-btn {
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
-}
-
-.mt-nav--compact .mt-nav__label {
-  display: none;
 }
 
 .mt-nav__upload-slot {

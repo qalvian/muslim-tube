@@ -356,8 +356,8 @@ export function Shell() {
           <div
             style={navStyle}
             className={[
-              'mt-nav glass',
-              isReels ? 'mt-nav--compact' : '',
+              'mt-nav',
+              isReels ? 'mt-nav--compact glass-compact' : 'glass',
               !isReels && activeTab === 'home' && navSleek ? 'mt-nav--sleek' : '',
             ]
               .filter(Boolean)

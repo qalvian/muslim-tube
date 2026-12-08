@@ -20,6 +20,7 @@ import {
   formatRelativeTime,
   formatWaitDuration,
   generateReelRandKey,
+  shuffleDiverseCreators,
   isSafeHttpUrl,
   registerFcmTokenSchema,
   unregisterFcmTokenSchema,
@@ -512,6 +513,23 @@ test('Reels circular random ring covers 3,000+ videos with zero repeats and unif
       idx.fields[1].fieldPath === 'randKey',
   );
   assert.equal(hasRandKeyIndex, true);
+
+  // Verify shuffleDiverseCreators eliminates consecutive same-creator streaks across bulk creator batches
+  const clustered = [
+    ...Array.from({ length: 12 }, (_, i) => ({ id: `a_${i}`, channelTitle: 'CreatorAlpha' })),
+    ...Array.from({ length: 12 }, (_, i) => ({ id: `b_${i}`, channelTitle: 'CreatorBeta' })),
+    ...Array.from({ length: 12 }, (_, i) => ({ id: `c_${i}`, channelTitle: 'CreatorGamma' })),
+    ...Array.from({ length: 12 }, (_, i) => ({ id: `d_${i}`, channelTitle: 'CreatorDelta' })),
+  ];
+  const spread = shuffleDiverseCreators(clustered);
+  assert.equal(spread.length, clustered.length);
+  let adjacentSameCreator = 0;
+  for (let i = 1; i < spread.length; i++) {
+    if (spread[i].channelTitle === spread[i - 1].channelTitle) {
+      adjacentSameCreator += 1;
+    }
+  }
+  assert.ok(adjacentSameCreator <= 2, `Too many adjacent same-creator items: ${adjacentSameCreator}`);
 });
 
 test('FCM token schemas validate tokens, reject malformed inputs, and firestore.rules locks fcmTokens server-only', () => {

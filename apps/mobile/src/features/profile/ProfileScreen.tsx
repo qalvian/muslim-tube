@@ -44,7 +44,18 @@ import { isDevPreviewEnabled, validateEnv } from '@/lib/env';
 import { getFirebaseDb } from '@/lib/firebase';
 import { haptics } from '@/lib/haptics';
 import { BottomSheet, useDialog } from '@/overlays';
+import {
+  PROFILE_SECTION_META,
+  PROFILE_THEME_OPTIONS,
+  moveProfileSection,
+  resetProfileCustomization,
+  setProfileTheme,
+  toggleProfileSection,
+  useProfileCustomization,
+  type ProfileSectionId,
+} from './profilePrefs';
 import { SettingsSheet } from './SettingsSheet';
+import './profile.css';
 
 const ImageViewer = lazy(() => import('@/features/home/ImageViewer'));
 
@@ -141,6 +152,9 @@ export default function ProfileScreen() {
   const [editName, setEditName] = useState(profile?.name ?? '');
   const [savingProfile, setSavingProfile] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const customPrefs = useProfileCustomization();
+  const hiddenSections = useMemo(() => new Set(customPrefs.hiddenSections), [customPrefs.hiddenSections]);
   const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
   const [viewerPost, setViewerPost] = useState<PostRecord | null>(null);
   const [commentsPost, setCommentsPost] = useState<PostRecord | null>(null);
@@ -148,7 +162,7 @@ export default function ProfileScreen() {
   const streak = useMemo<DailyStreakSummary>(() => {
     if (session?.streak) return session.streak;
     return deriveLocalStreak(posts);
-  }, [posts, session?.streak]);
+  }, [posts, session]);
 
   const loadMyPosts = useCallback(
     async (reset = true) => {
@@ -422,244 +436,339 @@ export default function ProfileScreen() {
   const todayMonIndex = (new Date().getDay() + 6) % 7;
   const weekInitials = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
-  return (
-    <div ref={rootRef} className="mt-page-content mt-page-content--safe-top">
-      {/* Profile card — clean identity + blue tick + sleek minimalist Monday-Sunday streak bar */}
-      <section className="mt-card" style={{ gap: '12px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '13px', minWidth: 0 }}>
-            <Avatar src={profile?.photoURL ?? user?.photoURL} name={profile?.name ?? user?.displayName} size={56} />
-            <div style={{ minWidth: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
-                {session?.role === 'superadmin' ? (
-                  <AuthorBadgeName
-                    name={profile?.name ?? user?.displayName ?? 'Member'}
-                    role="superadmin"
-                    badgeSize={18}
-                  />
-                ) : (
-                  <>
-                    <h1
-                      style={{
-                        fontSize: '19.5px',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {profile?.name ?? user?.displayName ?? 'Member'}
-                    </h1>
+  const renderSection = (sectionId: ProfileSectionId) => {
+    if (hiddenSections.has(sectionId)) return null;
+    const sectionOrderStyle = { order: customPrefs.sectionOrder.indexOf(sectionId) };
+
+    if (sectionId === 'identity') {
+      return (
+        <section
+          key="identity"
+          className="mt-card mt-profile-identity-card"
+          style={{ gap: '12px', ...sectionOrderStyle }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '13px', minWidth: 0 }}>
+              <Avatar src={profile?.photoURL ?? user?.photoURL} name={profile?.name ?? user?.displayName} size={56} />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                  {session?.role === 'superadmin' ? (
                     <AuthorBadgeName
-                      name=""
-                      role={session?.role}
+                      name={profile?.name ?? user?.displayName ?? 'Member'}
+                      role="superadmin"
                       badgeSize={18}
                     />
-                  </>
-                )}
+                  ) : (
+                    <>
+                      <h1
+                        style={{
+                          fontSize: '19.5px',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {profile?.name ?? user?.displayName ?? 'Member'}
+                      </h1>
+                      <AuthorBadgeName
+                        name=""
+                        role={session?.role}
+                        badgeSize={18}
+                      />
+                    </>
+                  )}
+                </div>
+                <p style={{ fontSize: '13px', color: 'var(--text-dim)' }}>
+                  {profile?.country ?? ''} {profile?.countryCode ? `(${profile.countryCode})` : ''}
+                </p>
               </div>
-              <p style={{ fontSize: '13px', color: 'var(--text-dim)' }}>
-                {profile?.country ?? ''} {profile?.countryCode ? `(${profile.countryCode})` : ''}
-              </p>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+              <IconButton
+                icon="edit"
+                label="Edit display name"
+                surface
+                onClick={() => {
+                  setEditName(profile?.name ?? '');
+                  setEditOpen(true);
+                }}
+              />
+              <IconButton
+                icon="settings"
+                label="Settings"
+                surface
+                onClick={() => {
+                  haptics.light();
+                  setSettingsOpen(true);
+                }}
+              />
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-            <IconButton
-              icon="edit"
-              label="Edit display name"
-              surface
-              onClick={() => {
-                setEditName(profile?.name ?? '');
-                setEditOpen(true);
-              }}
-            />
-            <IconButton
-              icon="settings"
-              label="Settings"
-              surface
+
+          {session?.suspended ? (
+            <div>
+              <Chip tone="danger">Account Suspended</Chip>
+            </div>
+          ) : null}
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+            <Button
+              variant="secondary"
+              size="sm"
+              fullWidth
               onClick={() => {
                 haptics.light();
-                setSettingsOpen(true);
+                setCustomizeOpen(true);
               }}
-            />
+            >
+              Customize
+            </Button>
+            <Button variant="danger" size="sm" fullWidth onClick={() => void handleSignOut()}>
+              <Icon name="logout" size={16} />
+              Log out
+            </Button>
           </div>
-        </div>
+        </section>
+      );
+    }
 
-        {/* Sleek minimalist inline streak pill bar */}
-        <div
-          aria-label={`${streak.current} day streak, best ${streak.longest}`}
+    if (sectionId === 'streak') {
+      return (
+        <section key="streak" className="mt-card" style={{ gap: '10px', ...sectionOrderStyle }}>
+          <div
+            aria-label={`${streak.current} day streak, best ${streak.longest}`}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+              padding: '8px 12px',
+              borderRadius: '12px',
+              background: 'var(--surface-tint)',
+              border: '1px solid var(--stroke-hairline)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '7px', minWidth: 0 }}>
+              <span
+                style={{
+                  width: '22px',
+                  height: '22px',
+                  borderRadius: '7px',
+                  background: streak.current > 0 ? 'var(--emerald)' : 'rgba(16, 25, 21, 0.08)',
+                  color: streak.current > 0 ? '#ffffff' : 'var(--text-faint)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: '12px',
+                  fontWeight: 800,
+                  flexShrink: 0,
+                }}
+                aria-hidden="true"
+              >
+                ★
+              </span>
+              <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ink)' }}>
+                {streak.current}d streak
+              </span>
+              <span style={{ fontSize: '11.5px', color: 'var(--text-dim)', fontWeight: 600 }}>
+                · Best {streak.longest}
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
+              {streak.weekDays.map((done, i) => {
+                const isToday = i === todayMonIndex;
+                return (
+                  <div
+                    key={i}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: '2px',
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: isToday ? '12px' : '7px',
+                        height: '7px',
+                        borderRadius: '999px',
+                        background: done
+                          ? 'var(--emerald)'
+                          : isToday
+                            ? 'rgba(13, 148, 104, 0.28)'
+                            : 'rgba(16, 25, 21, 0.12)',
+                        boxShadow: isToday && !done ? 'inset 0 0 0 1px var(--emerald-deep)' : 'none',
+                      }}
+                    />
+                    <span
+                      style={{
+                        fontSize: '8.5px',
+                        lineHeight: 1,
+                        fontWeight: isToday ? 800 : 600,
+                        color: isToday ? 'var(--emerald-deep)' : 'var(--text-faint)',
+                      }}
+                    >
+                      {weekInitials[i]}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      );
+    }
+
+    if (sectionId === 'shortcuts') {
+      return (
+        <section
+          key="shortcuts"
+          className="mt-profile-shortcuts-grid"
+          style={sectionOrderStyle}
+          aria-label="Quick shortcuts"
+        >
+          <button
+            type="button"
+            className="mt-profile-shortcut-btn"
+            onClick={() => handleSelectContribTab('saved')}
+          >
+            <Icon name="reels" size={20} />
+            <span>Saved Reels</span>
+          </button>
+          <button
+            type="button"
+            className="mt-profile-shortcut-btn"
+            onClick={() => {
+              haptics.light();
+              setEditName(profile?.name ?? '');
+              setEditOpen(true);
+            }}
+          >
+            <Icon name="edit" size={20} />
+            <span>Edit Name</span>
+          </button>
+          <button
+            type="button"
+            className="mt-profile-shortcut-btn"
+            onClick={() => {
+              haptics.light();
+              setSettingsOpen(true);
+            }}
+          >
+            <Icon name="settings" size={20} />
+            <span>Settings</span>
+          </button>
+        </section>
+      );
+    }
+
+    return null;
+  };
+
+  return (
+    <div
+      ref={rootRef}
+      className="mt-page-content mt-page-content--safe-top mt-profile-root"
+      data-profile-theme={customPrefs.theme}
+    >
+      {customPrefs.sectionOrder.map((secId) =>
+        secId === 'contributions' ? null : renderSection(secId),
+      )}
+
+      {/* My Contributions (rendered in customPrefs order slot cleanly) */}
+      {!hiddenSections.has('contributions') ? (
+        <section
           style={{
             display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '10px',
-            padding: '7px 12px',
-            borderRadius: '10px',
-            background: 'var(--surface-tint)',
-            border: '1px solid var(--stroke-hairline)',
+            flexDirection: 'column',
+            gap: '14px',
+            order: customPrefs.sectionOrder.indexOf('contributions'),
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '7px', minWidth: 0 }}>
-            <span
+          <div
+            className="mt-profile-tablist"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr 1fr',
+              gap: '6px',
+              padding: '4px',
+              borderRadius: '14px',
+              background: 'var(--surface)',
+              border: '1px solid rgba(16, 25, 21, 0.12)',
+              boxShadow: 'var(--shadow-sm)',
+            }}
+            role="tablist"
+            aria-label="My contributions"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={contribTab === 'posts'}
+              onClick={() => handleSelectContribTab('posts')}
+              className={contribTab === 'posts' ? 'mt-profile-tab--active' : ''}
               style={{
-                width: '20px',
-                height: '20px',
-                borderRadius: '6px',
-                background: streak.current > 0 ? 'var(--emerald)' : 'rgba(16, 25, 21, 0.08)',
-                color: streak.current > 0 ? '#ffffff' : 'var(--text-faint)',
+                minHeight: '40px',
+                borderRadius: '10px',
+                fontSize: '13px',
+                fontWeight: 700,
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                fontSize: '11px',
-                fontWeight: 800,
-                flexShrink: 0,
+                gap: '4px',
+                background: contribTab === 'posts' ? 'var(--emerald-soft)' : 'transparent',
+                color: contribTab === 'posts' ? 'var(--emerald-deep)' : 'var(--text-dim)',
               }}
-              aria-hidden="true"
             >
-              ★
-            </span>
-            <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink)' }}>
-              {streak.current}d streak
-            </span>
-            <span style={{ fontSize: '11.5px', color: 'var(--text-dim)', fontWeight: 600 }}>
-              · Best {streak.longest}
-            </span>
+              <span>My posts</span>
+              {posts.length > 0 ? <span style={{ fontSize: '11.5px' }}>({posts.length})</span> : null}
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={contribTab === 'reels'}
+              onClick={() => handleSelectContribTab('reels')}
+              className={contribTab === 'reels' ? 'mt-profile-tab--active' : ''}
+              style={{
+                minHeight: '40px',
+                borderRadius: '10px',
+                fontSize: '13px',
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '4px',
+                background: contribTab === 'reels' ? 'var(--emerald-soft)' : 'transparent',
+                color: contribTab === 'reels' ? 'var(--emerald-deep)' : 'var(--text-dim)',
+              }}
+            >
+              <span>My reels</span>
+              {myReels.length > 0 ? <span style={{ fontSize: '11.5px' }}>({myReels.length})</span> : null}
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={contribTab === 'saved'}
+              onClick={() => handleSelectContribTab('saved')}
+              className={contribTab === 'saved' ? 'mt-profile-tab--active' : ''}
+              style={{
+                minHeight: '40px',
+                borderRadius: '10px',
+                fontSize: '13px',
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '4px',
+                background: contribTab === 'saved' ? 'var(--emerald-soft)' : 'transparent',
+                color: contribTab === 'saved' ? 'var(--emerald-deep)' : 'var(--text-dim)',
+              }}
+            >
+              <span>Saved Reels</span>
+            </button>
           </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
-            {streak.weekDays.map((done, i) => {
-              const isToday = i === todayMonIndex;
-              return (
-                <div
-                  key={i}
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: '2px',
-                  }}
-                >
-                  <span
-                    style={{
-                      width: isToday ? '12px' : '7px',
-                      height: '7px',
-                      borderRadius: '999px',
-                      background: done
-                        ? 'var(--emerald)'
-                        : isToday
-                          ? 'rgba(13, 148, 104, 0.28)'
-                          : 'rgba(16, 25, 21, 0.12)',
-                      boxShadow: isToday && !done ? 'inset 0 0 0 1px var(--emerald-deep)' : 'none',
-                    }}
-                  />
-                  <span
-                    style={{
-                      fontSize: '8.5px',
-                      lineHeight: 1,
-                      fontWeight: isToday ? 800 : 600,
-                      color: isToday ? 'var(--emerald-deep)' : 'var(--text-faint)',
-                    }}
-                  >
-                    {weekInitials[i]}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {session?.suspended ? (
-          <div>
-            <Chip tone="danger">Account Suspended</Chip>
-          </div>
-        ) : null}
-
-        <Button variant="danger" size="sm" fullWidth onClick={() => void handleSignOut()}>
-          <Icon name="logout" size={18} />
-          Log out
-        </Button>
-      </section>
-
-      {/* My Contributions: My posts + My reels + Saved reels (max 10 per load + Load more) */}
-      <section style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr 1fr',
-            gap: '6px',
-            padding: '4px',
-            borderRadius: '14px',
-            background: 'var(--surface)',
-            border: '1px solid rgba(16, 25, 21, 0.12)',
-            boxShadow: 'var(--shadow-sm)',
-          }}
-          role="tablist"
-          aria-label="My contributions"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={contribTab === 'posts'}
-            onClick={() => handleSelectContribTab('posts')}
-            style={{
-              minHeight: '40px',
-              borderRadius: '10px',
-              fontSize: '13px',
-              fontWeight: 700,
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '4px',
-              background: contribTab === 'posts' ? 'var(--emerald-soft)' : 'transparent',
-              color: contribTab === 'posts' ? 'var(--emerald-deep)' : 'var(--text-dim)',
-            }}
-          >
-            <span>My posts</span>
-            {posts.length > 0 ? <span style={{ fontSize: '11.5px' }}>({posts.length})</span> : null}
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={contribTab === 'reels'}
-            onClick={() => handleSelectContribTab('reels')}
-            style={{
-              minHeight: '40px',
-              borderRadius: '10px',
-              fontSize: '13px',
-              fontWeight: 700,
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '4px',
-              background: contribTab === 'reels' ? 'var(--emerald-soft)' : 'transparent',
-              color: contribTab === 'reels' ? 'var(--emerald-deep)' : 'var(--text-dim)',
-            }}
-          >
-            <span>My reels</span>
-            {myReels.length > 0 ? <span style={{ fontSize: '11.5px' }}>({myReels.length})</span> : null}
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={contribTab === 'saved'}
-            onClick={() => handleSelectContribTab('saved')}
-            style={{
-              minHeight: '40px',
-              borderRadius: '10px',
-              fontSize: '13px',
-              fontWeight: 700,
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '4px',
-              background: contribTab === 'saved' ? 'var(--emerald-soft)' : 'transparent',
-              color: contribTab === 'saved' ? 'var(--emerald-deep)' : 'var(--text-dim)',
-            }}
-          >
-            <span>Saved Reels</span>
-          </button>
-        </div>
 
         {optimisticUploads.map((item) => (
           <div key={item.localId} className="mt-card" style={{ padding: '14px' }}>
@@ -1157,7 +1266,156 @@ export default function ProfileScreen() {
             ) : null}
           </div>
         )}
-      </section>
+        </section>
+      ) : null}
+
+      {/* Profile Style & Layout Customizer */}
+      <BottomSheet open={customizeOpen} onClose={() => setCustomizeOpen(false)} title="Customize profile">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--ink)' }}>
+              Button &amp; card style
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              {PROFILE_THEME_OPTIONS.map((opt) => {
+                const active = customPrefs.theme === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      haptics.light();
+                      setProfileTheme(opt.id);
+                    }}
+                    style={{
+                      textAlign: 'start',
+                      padding: '10px 12px',
+                      borderRadius: opt.id === 'toy' ? '15px' : '12px',
+                      border: active ? '2px solid var(--emerald)' : '1px solid var(--stroke)',
+                      borderBottomWidth: opt.id === 'toy' ? '4px' : undefined,
+                      background: active ? 'var(--mint)' : 'var(--surface-tint)',
+                      color: active ? 'var(--emerald-deep)' : 'var(--ink)',
+                    }}
+                  >
+                    <div style={{ fontSize: '13.5px', fontWeight: 800 }}>{opt.label}</div>
+                    <div style={{ fontSize: '11.5px', opacity: 0.78 }}>{opt.tagline}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--ink)' }}>
+              Sections order &amp; visibility
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {customPrefs.sectionOrder.map((secId, idx) => {
+                const meta = PROFILE_SECTION_META[secId];
+                const isHidden = hiddenSections.has(secId);
+                return (
+                  <div
+                    key={secId}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                      padding: '8px 10px',
+                      borderRadius: '12px',
+                      background: 'var(--surface-tint)',
+                      border: '1px solid var(--stroke)',
+                    }}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ink)' }}>
+                        {meta.label}
+                      </div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-dim)' }}>
+                        {meta.description}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        aria-label={`Move ${meta.label} up`}
+                        disabled={idx === 0}
+                        onClick={() => {
+                          haptics.light();
+                          moveProfileSection(secId, -1);
+                        }}
+                        style={{
+                          width: '30px',
+                          height: '30px',
+                          borderRadius: '8px',
+                          background: 'var(--surface)',
+                          border: '1px solid var(--stroke)',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                        }}
+                      >
+                        ▲
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Move ${meta.label} down`}
+                        disabled={idx === customPrefs.sectionOrder.length - 1}
+                        onClick={() => {
+                          haptics.light();
+                          moveProfileSection(secId, 1);
+                        }}
+                        style={{
+                          width: '30px',
+                          height: '30px',
+                          borderRadius: '8px',
+                          background: 'var(--surface)',
+                          border: '1px solid var(--stroke)',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                        }}
+                      >
+                        ▼
+                      </button>
+                      {!meta.required ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptics.light();
+                            toggleProfileSection(secId);
+                          }}
+                          style={{
+                            minHeight: '30px',
+                            paddingInline: '8px',
+                            borderRadius: '8px',
+                            background: isHidden ? 'var(--surface)' : 'var(--emerald-soft)',
+                            color: isHidden ? 'var(--text-dim)' : 'var(--emerald-deep)',
+                            border: '1px solid var(--stroke)',
+                            fontSize: '11.5px',
+                            fontWeight: 700,
+                          }}
+                        >
+                          {isHidden ? 'Show' : 'Shown'}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              haptics.light();
+              resetProfileCustomization();
+            }}
+          >
+            Reset Profile layout
+          </Button>
+        </div>
+      </BottomSheet>
 
       {/* Edit display name ONLY */}
       <BottomSheet open={editOpen} onClose={() => setEditOpen(false)} title="Edit display name">

@@ -14,8 +14,9 @@ import { useAuth } from '@/features/auth/authContext';
 import type { LegalDocType } from '@/features/legal/LegalDocumentSheet';
 import { apiRequest } from '@/lib/api';
 import { haptics } from '@/lib/haptics';
+import { APP_ICON_OPTIONS } from '@/lib/appIcons';
+import { getAdaptiveAppearanceSummary, usePerfTier, type NavStylePreference } from '@/lib/performance';
 import { updateAppSettings, useAppSettings } from '@/lib/settings';
-import { getAdaptiveAppearanceSummary, usePerfTier } from '@/lib/performance';
 import { useAndroidBackHandler, useDialog } from '@/overlays';
 
 interface SettingsSheetProps {
@@ -335,33 +336,120 @@ export function SettingsSheet({ open, onClose, onOpenLegal }: SettingsSheetProps
                   checked={settings.hapticFeedback}
                   onChange={(val) => updateAppSettings({ hapticFeedback: val })}
                 />
-                <div
-                  style={{
-                    marginTop: '4px',
-                    padding: '10px 12px',
-                    borderRadius: '12px',
-                    background: 'var(--surface-tint)',
-                    border: '1px solid var(--stroke)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '3px',
-                  }}
-                >
+                <div style={{ marginTop: '6px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   <div
                     style={{
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       gap: '8px',
+                      flexWrap: 'wrap',
                     }}
                   >
-                    <span style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--ink)' }}>
-                      Adaptive battery &amp; visuals
-                    </span>
+                    <div>
+                      <div style={{ fontSize: '14.5px', fontWeight: 700, color: 'var(--ink)' }}>
+                        Navigation &amp; Glass style
+                      </div>
+                      <div style={{ fontSize: '12px', color: 'var(--text-dim)' }}>
+                        {adaptiveSummary.detail}
+                      </div>
+                    </div>
                     <Chip tone="emerald">{adaptiveSummary.label}</Chip>
                   </div>
-                  <div style={{ fontSize: '12px', color: 'var(--text-dim)', lineHeight: 1.4 }}>
-                    {adaptiveSummary.detail}
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '6px' }}>
+                    {(
+                      [
+                        { id: 'auto', label: 'Auto' },
+                        { id: 'liquid', label: 'Liquid' },
+                        { id: 'glass', label: 'Glass' },
+                        { id: 'solid', label: 'Solid' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = settings.navStyle === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            haptics.light();
+                            updateAppSettings({ navStyle: opt.id as NavStylePreference });
+                          }}
+                          style={{
+                            minHeight: '40px',
+                            borderRadius: '11px',
+                            border: active ? '1.5px solid var(--emerald)' : '1px solid var(--stroke)',
+                            background: active ? 'var(--mint)' : 'var(--surface-tint)',
+                            color: active ? 'var(--emerald-deep)' : 'var(--ink)',
+                            fontSize: '12.5px',
+                            fontWeight: active ? 800 : 600,
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* App Icon Switcher */}
+                <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div>
+                    <div style={{ fontSize: '14.5px', fontWeight: 700, color: 'var(--ink)' }}>
+                      App icon
+                    </div>
+                    <div style={{ fontSize: '12px', color: 'var(--text-dim)' }}>
+                      Choose a signature icon for your home screen &amp; app bar.
+                    </div>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: '8px' }}>
+                    {APP_ICON_OPTIONS.map((iconOpt) => {
+                      const active = settings.appIconId === iconOpt.id;
+                      return (
+                        <button
+                          key={iconOpt.id}
+                          type="button"
+                          onClick={() => {
+                            haptics.light();
+                            updateAppSettings({ appIconId: iconOpt.id });
+                            toast({ message: `App icon set to ${iconOpt.label}`, tone: 'success' });
+                          }}
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: '5px',
+                            padding: '6px 4px',
+                            borderRadius: '14px',
+                            border: active ? '1.5px solid var(--emerald)' : '1px solid var(--stroke)',
+                            background: active ? 'var(--emerald-soft)' : 'var(--surface-tint)',
+                          }}
+                        >
+                          <img
+                            src={iconOpt.previewUrl}
+                            alt={iconOpt.label}
+                            width={42}
+                            height={42}
+                            style={{
+                              borderRadius: '11px',
+                              objectFit: 'cover',
+                              boxShadow: '0 2px 6px rgba(10, 20, 16, 0.14)',
+                            }}
+                          />
+                          <span
+                            style={{
+                              fontSize: '10.5px',
+                              fontWeight: active ? 800 : 600,
+                              color: active ? 'var(--emerald-deep)' : 'var(--ink)',
+                              lineHeight: 1.15,
+                              textAlign: 'center',
+                            }}
+                          >
+                            {iconOpt.label}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </section>

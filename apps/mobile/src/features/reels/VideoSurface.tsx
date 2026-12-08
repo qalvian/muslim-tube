@@ -236,11 +236,11 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
         if (ytState === 1 || ytState === 3) {
           hasSeenPlayOrBuffer = true;
         }
-        const wantsFullPreload = targetFracRef.current >= 0.9;
-        const reachedFraction = frac >= (wantsFullPreload ? 0.9 : targetFracRef.current);
-        const reachedTimeBudget = wantsFullPreload
-          ? (hasSeenPlayOrBuffer && elapsed >= 3200) || elapsed >= 4200
-          : (hasSeenPlayOrBuffer && elapsed >= 1400) || elapsed >= 2200;
+        const wantsInitialLead = targetFracRef.current >= 0.55;
+        const reachedFraction = frac >= targetFracRef.current;
+        const reachedTimeBudget = wantsInitialLead
+          ? (hasSeenPlayOrBuffer && elapsed >= 2600) || elapsed >= 3600
+          : (hasSeenPlayOrBuffer && elapsed >= 1500) || elapsed >= 2300;
         if (reachedFraction || reachedTimeBudget) {
           finishSilentPreload(player, vidId);
         }

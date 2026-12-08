@@ -1,15 +1,25 @@
 import { useSyncExternalStore } from 'react';
+import type { AppIconId } from './appIcons';
+import {
+  applyNativeAppIcon,
+  applyNavStylePreference,
+  type NavStylePreference,
+} from './performance';
 
 export interface AppSettings {
   doubleTapToLike: boolean;
   showCaptions: boolean;
   hapticFeedback: boolean;
+  navStyle: NavStylePreference;
+  appIconId: AppIconId;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   doubleTapToLike: true,
   showCaptions: true,
   hapticFeedback: true,
+  navStyle: 'auto',
+  appIconId: 'classic',
 };
 
 const STORAGE_KEY = 'mt_app_settings_v2';
@@ -22,6 +32,22 @@ function loadInitialSettings(): AppSettings {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_APP_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const navStyle: NavStylePreference =
+      parsed.navStyle === 'liquid' ||
+      parsed.navStyle === 'glass' ||
+      parsed.navStyle === 'solid' ||
+      parsed.navStyle === 'auto'
+        ? parsed.navStyle
+        : DEFAULT_APP_SETTINGS.navStyle;
+    const appIconId: AppIconId =
+      parsed.appIconId === 'emerald_arch' ||
+      parsed.appIconId === 'royal_obsidian' ||
+      parsed.appIconId === 'pearl_gold' ||
+      parsed.appIconId === 'midnight_prism' ||
+      parsed.appIconId === 'classic'
+        ? parsed.appIconId
+        : DEFAULT_APP_SETTINGS.appIconId;
+
     return {
       doubleTapToLike:
         typeof parsed.doubleTapToLike === 'boolean'
@@ -33,6 +59,8 @@ function loadInitialSettings(): AppSettings {
         typeof parsed.hapticFeedback === 'boolean'
           ? parsed.hapticFeedback
           : DEFAULT_APP_SETTINGS.hapticFeedback,
+      navStyle,
+      appIconId,
     };
   } catch {
     return DEFAULT_APP_SETTINGS;
@@ -56,11 +84,19 @@ export function getAppSettings(): AppSettings {
 export function updateAppSettings(patch: Partial<AppSettings>): AppSettings {
   const next: AppSettings = { ...cachedSettings, ...patch };
   persistSettings(next);
+  if (patch.navStyle) {
+    applyNavStylePreference(next.navStyle);
+  }
+  if (patch.appIconId) {
+    void applyNativeAppIcon(next.appIconId);
+  }
   return next;
 }
 
 export function resetAppSettings(): AppSettings {
   persistSettings(DEFAULT_APP_SETTINGS);
+  applyNavStylePreference(DEFAULT_APP_SETTINGS.navStyle);
+  void applyNativeAppIcon(DEFAULT_APP_SETTINGS.appIconId);
   return DEFAULT_APP_SETTINGS;
 }
 
