@@ -163,7 +163,7 @@ function invalidatePublicFeedCache() {
 }
 
 const PUBLIC_REELS_CACHE_TTL_MS = 10_000;
-const PUBLIC_REELS_BUCKET_SLICE_SIZE = 14;
+const PUBLIC_REELS_BUCKET_SLICE_SIZE = 20;
 const publicReelsBucketCache = new Map<
   number,
   {
@@ -182,6 +182,7 @@ let reelsBoundsCache: { minCreatedAt: number; maxCreatedAt: number; expiresAt: n
 let lastReelsBackfillAt = 0;
 let reelsBackfillExhaustedUntil = 0;
 let reelsBackfillCursor: number | null = null;
+let reelsBackfillDirection: 'desc' | 'asc' = 'desc';
 
 function invalidatePublicReelsCache() {
   publicReelsBucketCache.clear();
@@ -232,23 +233,27 @@ async function maybeBackfillLegacyReelsRandKeys(
     let q = db
       .collection('reels')
       .where('active', '==', true)
-      .orderBy('createdAt', 'desc')
-      .limit(280);
+      .orderBy('createdAt', reelsBackfillDirection)
+      .limit(350);
     if (reelsBackfillCursor !== null) {
       q = q.startAfter(reelsBackfillCursor);
     }
     const snap = await q.get();
     if (snap.empty) {
       reelsBackfillCursor = null;
-      reelsBackfillExhaustedUntil = now + 5 * 60_000;
+      reelsBackfillDirection = reelsBackfillDirection === 'desc' ? 'asc' : 'desc';
+      if (reelsBackfillDirection === 'desc') {
+        reelsBackfillExhaustedUntil = now + 5 * 60_000;
+      }
       return;
     }
 
     const stamped = await stampMissingRandKeys(db, snap.docs);
     const lastCreated = snap.docs[snap.docs.length - 1]?.data()?.createdAt;
-    if (snap.docs.length < 280) {
+    if (snap.docs.length < 350) {
       reelsBackfillCursor = null;
-      if (stamped.size === 0) {
+      reelsBackfillDirection = reelsBackfillDirection === 'desc' ? 'asc' : 'desc';
+      if (stamped.size === 0 && reelsBackfillDirection === 'desc') {
         reelsBackfillExhaustedUntil = now + 5 * 60_000;
       }
     } else if (typeof lastCreated === 'number') {
@@ -902,8 +907,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       let maxCreatedAt: number | null = null;
 
       try {
-        // Sample 6 evenly-spaced spokes around the [0, 1) randKey circle so every Page 1 spans different upload clusters
-        const spokeOffsets = [0, 5, 11, 16, 21, 27];
+        // Sample 10 evenly-spaced spokes around the [0, 1) randKey circle so every Page 1 spans diverse upload clusters
+        const spokeOffsets = [0, 3, 6, 9, 13, 16, 19, 22, 26, 29];
         const spokeSnaps = await Promise.all(
           spokeOffsets.map((off) => {
             const spokeAnchor = bucketToAnchor((bucket + off) % REELS_RING_BUCKETS, REELS_RING_BUCKETS);
@@ -912,7 +917,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
               .where('active', '==', true)
               .orderBy('randKey', 'asc')
               .startAt(spokeAnchor)
-              .limit(4)
+              .limit(5)
               .get();
           }),
         );
@@ -969,7 +974,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
 
         const slicePromises: Array<Promise<FirebaseFirestore.QuerySnapshot>> = [];
         if (span > 60_000) {
-          const offsets = [0, 3, 7, 11, 15, 19, 23, 28];
+          const offsets = [0, 3, 6, 9, 13, 16, 19, 22, 26, 29];
           for (const off of offsets) {
             const frac = ((bucket + off) % REELS_RING_BUCKETS) / REELS_RING_BUCKETS;
             const probeTs = Math.floor(maxCreatedAt - frac * span) + 1;
@@ -979,7 +984,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
                 .where('active', '==', true)
                 .orderBy('createdAt', 'desc')
                 .startAfter(probeTs)
-                .limit(4)
+                .limit(5)
                 .get(),
             );
           }

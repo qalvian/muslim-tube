@@ -49,22 +49,35 @@
   font-weight: 700;
 }
 
-/* Toy Pop 3D Theme — tactile candy 3D buttons & vibrant playful borders */
+/* Toy Blocks 3D Theme — Dual-tone chunky tactile candy blocks with glossy upper rims & multi-color tiles */
+.mt-tab-layer:has(.mt-profile-root[data-profile-theme='toy']) {
+  background: linear-gradient(180deg, #f3f8f6 0%, #eaf1ee 100%);
+}
+
 .mt-profile-root[data-profile-theme='toy'] .mt-card {
-  border-radius: 20px;
-  border: 2px solid rgba(16, 25, 21, 0.14);
-  border-bottom: 5px solid rgba(13, 148, 104, 0.34);
-  box-shadow: 0 6px 14px rgba(10, 24, 18, 0.08);
+  border-radius: 22px;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafb 100%);
+  border: 2px solid #d5e2dc;
+  border-bottom: 6px solid #9ab4aa;
+  box-shadow:
+    inset 0 2px 0 #ffffff,
+    0 8px 18px rgba(10, 24, 18, 0.08);
+}
+
+.mt-profile-root[data-profile-theme='toy'] .mt-profile-identity-card {
+  background: linear-gradient(165deg, #ecfdf5 0%, #ffffff 100%);
+  border-color: #6ee7b7;
+  border-bottom-color: #059669;
 }
 
 .mt-profile-root[data-profile-theme='toy'] .mt-btn,
 .mt-profile-root[data-profile-theme='toy'] .mt-icon-btn--surface,
 .mt-profile-root[data-profile-theme='toy'] .mt-profile-shortcut-btn,
 .mt-profile-root[data-profile-theme='toy'] .mt-profile-customize-pill {
-  border-radius: 16px;
-  border: 2px solid rgba(16, 25, 21, 0.16);
-  border-bottom-width: 4.5px;
-  box-shadow: none;
+  border-radius: 17px;
+  border: 2px solid #cbd5e1;
+  border-bottom-width: 5px;
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.9);
   transition: transform 90ms ease-out, border-bottom-width 90ms ease-out;
 }
 
@@ -72,51 +85,97 @@
 .mt-profile-root[data-profile-theme='toy'] .mt-icon-btn--surface:active:not(:disabled),
 .mt-profile-root[data-profile-theme='toy'] .mt-profile-shortcut-btn:active,
 .mt-profile-root[data-profile-theme='toy'] .mt-profile-customize-pill:active {
-  transform: translateY(2px);
+  transform: translateY(3px);
   border-bottom-width: 2px;
 }
 
-.mt-profile-root[data-profile-theme='toy'] .mt-profile-shortcut-btn {
-  background: #f0fdf7;
-  border-color: rgba(13, 148, 104, 0.32);
-  border-bottom-color: #0d9468;
-  color: #07593e;
+.mt-profile-root[data-profile-theme='toy'] .mt-profile-shortcut-btn:nth-child(1) {
+  background: #e7fcf2;
+  border-color: #6ee7b7;
+  border-bottom-color: #059669;
+  color: #064e3b;
+}
+
+.mt-profile-root[data-profile-theme='toy'] .mt-profile-shortcut-btn:nth-child(2) {
+  background: #eef6ff;
+  border-color: #93c5fd;
+  border-bottom-color: #2563eb;
+  color: #1e3a8a;
+}
+
+.mt-profile-root[data-profile-theme='toy'] .mt-profile-shortcut-btn:nth-child(3) {
+  background: #fefce8;
+  border-color: #fde047;
+  border-bottom-color: #d97706;
+  color: #78350f;
 }
 
 .mt-profile-root[data-profile-theme='toy'] .mt-profile-tablist {
-  border-radius: 18px;
+  border-radius: 19px;
   padding: 5px;
-  border: 2px solid rgba(16, 25, 21, 0.14);
-  border-bottom-width: 4px;
+  background: #ffffff;
+  border: 2px solid #d5e2dc;
+  border-bottom-width: 5px;
 }
 
 .mt-profile-root[data-profile-theme='toy'] .mt-profile-tab--active {
   background: #0d9468 !important;
   color: #ffffff !important;
-  border-bottom: 3px solid #065f46;
+  border-bottom: 3.5px solid #065f46;
 }
 
-/* Liquid Glass Profile Theme */
+/* Soft Neumorph Theme ('liquid' key preserved for compat) — extruded surfaces + sculpted inset wells */
+.mt-tab-layer:has(.mt-profile-root[data-profile-theme='liquid']) {
+  background: #e7ece9;
+}
+
 .mt-profile-root[data-profile-theme='liquid'] .mt-card,
 .mt-profile-root[data-profile-theme='liquid'] .mt-profile-shortcut-btn,
-.mt-profile-root[data-profile-theme='liquid'] .mt-profile-tablist {
-  background: linear-gradient(165deg, rgba(255, 255, 255, 0.86) 0%, rgba(240, 248, 244, 0.72) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.85);
+.mt-profile-root[data-profile-theme='liquid'] .mt-profile-customize-pill {
+  background: linear-gradient(145deg, #eef3f0 0%, #e0e7e3 100%);
+  border: 1px solid rgba(255, 255, 255, 0.72);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 8px 22px rgba(10, 24, 18, 0.08);
+    7px 7px 16px rgba(154, 169, 160, 0.46),
+    -7px -7px 15px rgba(255, 255, 255, 0.94),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
-html:not([data-perf='low']) .mt-profile-root[data-profile-theme='liquid'] .mt-card,
-html:not([data-perf='low']) .mt-profile-root[data-profile-theme='liquid'] .mt-profile-shortcut-btn {
-  -webkit-backdrop-filter: blur(16px) saturate(145%);
-  backdrop-filter: blur(16px) saturate(145%);
+.mt-profile-root[data-profile-theme='liquid'] .mt-profile-tablist {
+  background: #dfe6e2;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-shadow:
+    inset 4px 4px 8px rgba(154, 169, 160, 0.46),
+    inset -4px -4px 8px rgba(255, 255, 255, 0.88);
 }
 
-/* Emerald Royale Profile Theme */
+.mt-profile-root[data-profile-theme='liquid'] .mt-profile-tab--active {
+  background: linear-gradient(145deg, #f3f7f5 0%, #e4ebe7 100%) !important;
+  color: var(--emerald-deep) !important;
+  box-shadow:
+    3px 3px 8px rgba(154, 169, 160, 0.42),
+    -3px -3px 8px rgba(255, 255, 255, 0.95);
+}
+
+.mt-profile-root[data-profile-theme='liquid'] .mt-icon-btn--surface,
+.mt-profile-root[data-profile-theme='liquid'] .mt-btn--secondary {
+  background: linear-gradient(145deg, #edf2ef 0%, #dfe6e2 100%);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow:
+    4px 4px 10px rgba(154, 169, 160, 0.44),
+    -4px -4px 10px rgba(255, 255, 255, 0.92);
+}
+
+/* Midnight Ink & Gold Theme ('royal' key preserved for compat) — brushed obsidian & champagne trim */
+.mt-tab-layer:has(.mt-profile-root[data-profile-theme='royal']) {
+  background: #f5f4ef;
+}
+
 .mt-profile-root[data-profile-theme='royal'] .mt-profile-identity-card {
-  background: linear-gradient(145deg, #062b1f 0%, #0b5a3f 62%, #0e7a57 100%);
-  border: 1px solid rgba(250, 204, 21, 0.42);
+  background: linear-gradient(145deg, #071b14 0%, #0d3a2a 58%, #0f563e 100%);
+  border: 1px solid rgba(226, 185, 92, 0.54);
+  box-shadow:
+    inset 0 1px 0 rgba(254, 240, 138, 0.28),
+    0 14px 32px rgba(7, 27, 20, 0.22);
   color: #ffffff;
 }
 
@@ -127,18 +186,27 @@ html:not([data-perf='low']) .mt-profile-root[data-profile-theme='liquid'] .mt-pr
 
 .mt-profile-root[data-profile-theme='royal'] .mt-profile-identity-card .mt-icon-btn--surface {
   background: rgba(255, 255, 255, 0.14);
-  border-color: rgba(255, 255, 255, 0.25);
-  color: #ffffff;
+  border-color: rgba(226, 185, 92, 0.36);
+  color: #fef3c7;
 }
 
 .mt-profile-root[data-profile-theme='royal'] .mt-profile-identity-card .mt-btn--danger {
-  background: rgba(254, 226, 226, 0.95);
-  border-color: rgba(254, 202, 202, 0.85);
+  background: rgba(254, 226, 226, 0.96);
+  border-color: rgba(254, 202, 202, 0.9);
   color: #991b1b;
 }
 
+.mt-profile-root[data-profile-theme='royal'] .mt-card:not(.mt-profile-identity-card) {
+  background: #ffffff;
+  border-color: rgba(185, 138, 46, 0.22);
+  box-shadow: 0 6px 18px rgba(15, 23, 20, 0.06);
+}
+
 .mt-profile-root[data-profile-theme='royal'] .mt-profile-shortcut-btn {
-  background: #fafcf9;
+  background: linear-gradient(180deg, #fffdf8 0%, #f8f5ec 100%);
   border-color: rgba(185, 138, 46, 0.34);
-  color: #0b261d;
+  color: #102a20;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 4px 12px rgba(24, 20, 12, 0.06);
 }

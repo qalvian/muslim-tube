@@ -61,12 +61,14 @@ export function dedupeReelsAgainstSession<T extends SessionDedupeItem>(
   items: readonly T[],
   seenIds: Set<string>,
   seenYoutubeIds: Set<string>,
+  externalExcludeCheck?: (id: string, youtubeId?: string) => boolean,
 ): T[] {
   const accepted: T[] = [];
   for (const item of items) {
     if (!item || !item.id || seenIds.has(item.id)) continue;
     const yt = typeof item.youtubeId === 'string' ? item.youtubeId.trim() : '';
     if (yt && seenYoutubeIds.has(yt)) continue;
+    if (externalExcludeCheck?.(item.id, yt)) continue;
     seenIds.add(item.id);
     if (yt) seenYoutubeIds.add(yt);
     accepted.push(item);

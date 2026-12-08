@@ -131,9 +131,9 @@ function computeResolvedTier(override = navPref): PerfTier {
     return 'low';
   }
 
-  // Flagship override: Android 13+ / API 33+ with > 5.5 GB physical RAM & not power saver -> always Liquid Glass!
+  // Flagship & healthy modern bypass: Android 12+ (API 31+) or high-spec desktop with >= 5.5 GB RAM -> always Liquid Glass!
   // Note: Do NOT check Dalvik getMemoryClass() <= 256 because S25 Ultra reports 256 MB per-process heap cap.
-  if (sdkInt !== null && sdkInt >= 33 && physicalRamMb >= 5500) {
+  if ((sdkInt === null || sdkInt >= 31) && physicalRamMb >= 5500 && cores >= 4) {
     return 'high';
   }
 
@@ -363,33 +363,37 @@ export function initLowEndModeDetection(): void {
     return;
   }
 
-  const startMs = performance.now();
-  let measuredStartMs = startMs;
-  let lastMs = startMs;
-  let totalFrames = 0;
-  let slowFrames = 0;
+  // Wait past cold startup hydration before sampling steady-state frame times
+  window.setTimeout(() => {
+    if (document.visibilityState !== 'visible' || getPerfTier() === 'low' || navPref !== 'auto') return;
+    const startMs = performance.now();
+    let measuredStartMs = startMs;
+    let lastMs = startMs;
+    let totalFrames = 0;
+    let slowFrames = 0;
 
-  const probe = (now: number) => {
-    if (document.visibilityState !== 'visible') return;
-    const dt = now - lastMs;
-    lastMs = now;
-    totalFrames += 1;
-    if (totalFrames === 1) {
-      measuredStartMs = now;
-    } else if (dt > 40) {
-      slowFrames += 1;
-    }
+    const probe = (now: number) => {
+      if (document.visibilityState !== 'visible') return;
+      const dt = now - lastMs;
+      lastMs = now;
+      totalFrames += 1;
+      if (totalFrames === 1) {
+        measuredStartMs = now;
+      } else if (dt > 55) {
+        slowFrames += 1;
+      }
 
-    const measuredFrames = Math.max(0, totalFrames - 1);
-    const avgFrameMs = measuredFrames > 0 ? (now - measuredStartMs) / measuredFrames : 0;
+      const measuredFrames = Math.max(0, totalFrames - 1);
+      const avgFrameMs = measuredFrames > 0 ? (now - measuredStartMs) / measuredFrames : 0;
 
-    if (now - startMs < 600 && totalFrames < 36) {
-      requestAnimationFrame(probe);
-    } else if ((slowFrames >= 2 || (measuredFrames >= 2 && avgFrameMs > 40)) && !probeDowngraded) {
-      probeDowngraded = true;
-      applyAttributes(computeResolvedTier(navPref));
-    }
-  };
+      if (now - startMs < 900 && totalFrames < 45) {
+        requestAnimationFrame(probe);
+      } else if ((slowFrames >= 6 || (measuredFrames >= 12 && avgFrameMs > 55)) && !probeDowngraded) {
+        probeDowngraded = true;
+        applyAttributes(computeResolvedTier(navPref));
+      }
+    };
 
-  requestAnimationFrame(probe);
+    requestAnimationFrame(probe);
+  }, 1600);
 }

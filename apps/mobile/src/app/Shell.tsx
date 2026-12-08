@@ -56,7 +56,7 @@ export function Shell() {
   const swipeGestureRef = useRef<{ x: number; y: number; ts: number; blocked: boolean } | null>(null);
   const { alert, toast, dismissTopOverlay } = useDialog();
 
-  // Warm Reel #1 first in background after Home paints (skips on Save-Data)
+  // Warm Reel #1 quickly in background (480p first -> +1/+2 sequentially), skipped on Save-Data
   useEffect(() => {
     if (reelsEverOpened) return;
     const navConn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
@@ -64,7 +64,7 @@ export function Shell() {
 
     const timer = window.setTimeout(() => {
       setReelsEverOpened(true);
-    }, 450);
+    }, 180);
     return () => window.clearTimeout(timer);
   }, [reelsEverOpened]);
 

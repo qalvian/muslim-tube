@@ -5,8 +5,12 @@ export interface YTPlayerInstance {
   unMute: () => void;
   isMuted: () => boolean;
   seekTo: (seconds: number, allowSeekAhead: boolean) => void;
-  loadVideoById: (videoId: string) => void;
-  cueVideoById: (videoId: string) => void;
+  loadVideoById: (
+    videoId: string | { videoId: string; startSeconds?: number; suggestedQuality?: string },
+  ) => void;
+  cueVideoById: (
+    videoId: string | { videoId: string; startSeconds?: number; suggestedQuality?: string },
+  ) => void;
   getVideoLoadedFraction?: () => number;
   getPlayerState?: () => number;
   setPlaybackQuality?: (suggestedQuality: string) => void;

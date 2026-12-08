@@ -552,3 +552,28 @@ test('FCM token schemas validate tokens, reject malformed inputs, and firestore.
   const rulesText = fs.readFileSync('firestore.rules', 'utf8');
   assert.match(rulesText, /match \/fcmTokens\/\{tokenId\}\s*\{\s*allow read, write: if false;\s*\}/);
 });
+
+test('Reels 7-day external exclusion check skips previously watched ids and youtubeIds', () => {
+  const watchedIds = new Set(['r_old_1']);
+  const watchedYtIds = new Set(['yt_old_2']);
+  const externalExclude = (id, youtubeId) =>
+    watchedIds.has(id) || (typeof youtubeId === 'string' && watchedYtIds.has(youtubeId));
+
+  const batch = [
+    { id: 'r_old_1', youtubeId: 'yt_fresh_1', channelTitle: 'A' },
+    { id: 'r_fresh_2', youtubeId: 'yt_old_2', channelTitle: 'B' },
+    { id: 'r_fresh_3', youtubeId: 'yt_fresh_3', channelTitle: 'C' },
+  ];
+
+  const seenIds = new Set();
+  const seenYtIds = new Set();
+  const res = dedupeReelsAgainstSession(batch, seenIds, seenYtIds, externalExclude);
+
+  assert.deepEqual(
+    res.map((r) => r.id),
+    ['r_fresh_3'],
+  );
+  assert.equal(seenIds.has('r_old_1'), false);
+  assert.equal(seenIds.has('r_fresh_2'), false);
+  assert.equal(seenIds.has('r_fresh_3'), true);
+});

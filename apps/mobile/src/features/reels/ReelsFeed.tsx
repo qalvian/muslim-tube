@@ -34,6 +34,11 @@ import { buildApiFetchUrl, isDevPreviewEnabled, validateEnv } from '@/lib/env';
 import { getFirebaseDb } from '@/lib/firebase';
 import { haptics } from '@/lib/haptics';
 import { getReelMountWindow, usePerfTier } from '@/lib/performance';
+import {
+  clearWeeklyWatchedHistory,
+  isReelInWeeklyHistory,
+  markReelWatchedInWeeklyHistory,
+} from '@/lib/reelsHistory';
 import { resolveAuthorBadgeRole, useStaffBadges } from '@/lib/staffBadges';
 import { trackCost } from '@/lib/perfCostTracker';
 import { useDialog } from '@/overlays';
@@ -245,10 +250,10 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
             randShardsRef.current = buildRandKeyShards();
           }
           const collected: ReelRecord[] = [];
-          const perShardLimit = 4;
+          const perShardLimit = 6;
 
-          for (let round = 0; round < 3; round++) {
-            const activeShards = randShardsRef.current.filter((s) => !s.done).slice(0, 4);
+          for (let round = 0; round < 8; round++) {
+            const activeShards = randShardsRef.current.filter((s) => !s.done).slice(0, 6);
             if (activeShards.length === 0) break;
 
             const snaps = await Promise.all(
@@ -294,6 +299,7 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
               roundItems,
               seenIdsRef.current,
               seenYoutubeIdsRef.current,
+              isReelInWeeklyHistory,
             );
             collected.push(...uniqueNew);
             if (collected.length >= PAGE_SIZE) break;
@@ -307,10 +313,10 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
             createdAtShardsRef.current = buildCreatedAtShards(null, Date.now());
           }
           const collected: ReelRecord[] = [];
-          const perShardLimit = 4;
+          const perShardLimit = 6;
 
-          for (let round = 0; round < 4; round++) {
-            const activeShards = createdAtShardsRef.current.filter((s) => !s.done).slice(0, 4);
+          for (let round = 0; round < 8; round++) {
+            const activeShards = createdAtShardsRef.current.filter((s) => !s.done).slice(0, 6);
             if (activeShards.length === 0) break;
 
             const snaps = await Promise.all(
@@ -353,6 +359,7 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
               roundItems,
               seenIdsRef.current,
               seenYoutubeIdsRef.current,
+              isReelInWeeklyHistory,
             );
             collected.push(...uniqueNew);
             if (collected.length >= PAGE_SIZE) break;
@@ -361,6 +368,7 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
           return shuffleDiverseCreators(collected);
         };
 
+        let publicSeedItems: ReelRecord[] = [];
         if (reset) {
           seenIdsRef.current = new Set();
           seenYoutubeIdsRef.current = new Set();
@@ -383,6 +391,7 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
                   shuffleDiverseCreators(cachedBucket.reels),
                   seenIdsRef.current,
                   seenYoutubeIdsRef.current,
+                  isReelInWeeklyHistory,
                 );
                 ringModeRef.current = cachedBucket.mode;
                 if (cachedBucket.mode === 'createdAt_fallback') {
@@ -391,88 +400,99 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
                     cachedBucket.maxCreatedAt,
                   );
                 }
-                setHasMore(cachedBucket.hasMore);
-                setReels(uniqueFromCache);
-                return;
-              }
-              if (cachedBucket?.etag) {
-                headers['If-None-Match'] = cachedBucket.etag;
-              }
+                if (uniqueFromCache.length >= 6 || !cachedBucket.hasMore) {
+                  setHasMore(cachedBucket.hasMore);
+                  setReels(uniqueFromCache);
+                  return;
+                }
+                publicSeedItems = uniqueFromCache;
+              } else {
+                if (cachedBucket?.etag) {
+                  headers['If-None-Match'] = cachedBucket.etag;
+                }
 
-              const res = await fetch(
-                buildApiFetchUrl(`/api/reels/public?bucket=${bucket}`, env.apiBaseUrl),
-                {
-                  headers,
-                },
-              );
-              trackCost('api_request', 'reels-public');
-              if (res.status === 304 && cachedBucket) {
-                trackCost('api_cache_hit', 'reels-public');
-                cachedBucket.cachedAt = Date.now();
-                const uniqueFromCache = dedupeReelsAgainstSession(
-                  shuffleDiverseCreators(cachedBucket.reels),
-                  seenIdsRef.current,
-                  seenYoutubeIdsRef.current,
+                const res = await fetch(
+                  buildApiFetchUrl(`/api/reels/public?bucket=${bucket}`, env.apiBaseUrl),
+                  {
+                    headers,
+                  },
                 );
-                ringModeRef.current = cachedBucket.mode;
-                if (cachedBucket.mode === 'createdAt_fallback') {
-                  createdAtShardsRef.current = buildCreatedAtShards(
-                    cachedBucket.minCreatedAt,
-                    cachedBucket.maxCreatedAt,
+                trackCost('api_request', 'reels-public');
+                if (res.status === 304 && cachedBucket) {
+                  trackCost('api_cache_hit', 'reels-public');
+                  cachedBucket.cachedAt = Date.now();
+                  const uniqueFromCache = dedupeReelsAgainstSession(
+                    shuffleDiverseCreators(cachedBucket.reels),
+                    seenIdsRef.current,
+                    seenYoutubeIdsRef.current,
+                    isReelInWeeklyHistory,
                   );
-                }
-                setHasMore(cachedBucket.hasMore);
-                setReels(uniqueFromCache);
-                return;
-              }
-              if (res.ok) {
-                const data = (await res.json()) as {
-                  reels?: ReelRecord[];
-                  hasMore?: boolean;
-                  mode?: 'randKey' | 'createdAt_fallback';
-                  anchor?: number;
-                  phase?: 1 | 2;
-                  cursorRandKey?: number | null;
-                  minCreatedAt?: number | null;
-                  maxCreatedAt?: number | null;
-                };
-                const rawReels = Array.isArray(data.reels) ? data.reels : [];
-                const nextMore = Boolean(data.hasMore);
-                const nextMode = data.mode === 'createdAt_fallback' ? 'createdAt_fallback' : 'randKey';
-                const nextAnchor = typeof data.anchor === 'number' ? data.anchor : anchor;
-                const nextPhase = data.phase === 2 ? 2 : 1;
-                const nextCursorRandKey =
-                  typeof data.cursorRandKey === 'number' ? data.cursorRandKey : null;
-                const minCreatedAt =
-                  typeof data.minCreatedAt === 'number' ? data.minCreatedAt : null;
-                const maxCreatedAt =
-                  typeof data.maxCreatedAt === 'number' ? data.maxCreatedAt : null;
+                  ringModeRef.current = cachedBucket.mode;
+                  if (cachedBucket.mode === 'createdAt_fallback') {
+                    createdAtShardsRef.current = buildCreatedAtShards(
+                      cachedBucket.minCreatedAt,
+                      cachedBucket.maxCreatedAt,
+                    );
+                  }
+                  if (uniqueFromCache.length >= 6 || !cachedBucket.hasMore) {
+                    setHasMore(cachedBucket.hasMore);
+                    setReels(uniqueFromCache);
+                    return;
+                  }
+                  publicSeedItems = uniqueFromCache;
+                } else if (res.ok) {
+                  const data = (await res.json()) as {
+                    reels?: ReelRecord[];
+                    hasMore?: boolean;
+                    mode?: 'randKey' | 'createdAt_fallback';
+                    anchor?: number;
+                    phase?: 1 | 2;
+                    cursorRandKey?: number | null;
+                    minCreatedAt?: number | null;
+                    maxCreatedAt?: number | null;
+                  };
+                  const rawReels = Array.isArray(data.reels) ? data.reels : [];
+                  const nextMore = Boolean(data.hasMore);
+                  const nextMode = data.mode === 'createdAt_fallback' ? 'createdAt_fallback' : 'randKey';
+                  const nextAnchor = typeof data.anchor === 'number' ? data.anchor : anchor;
+                  const nextPhase = data.phase === 2 ? 2 : 1;
+                  const nextCursorRandKey =
+                    typeof data.cursorRandKey === 'number' ? data.cursorRandKey : null;
+                  const minCreatedAt =
+                    typeof data.minCreatedAt === 'number' ? data.minCreatedAt : null;
+                  const maxCreatedAt =
+                    typeof data.maxCreatedAt === 'number' ? data.maxCreatedAt : null;
 
-                cachedPublicBucketMap.set(bucket, {
-                  reels: rawReels,
-                  hasMore: nextMore,
-                  mode: nextMode,
-                  anchor: nextAnchor,
-                  phase: nextPhase,
-                  cursorRandKey: nextCursorRandKey,
-                  minCreatedAt,
-                  maxCreatedAt,
-                  etag: res.headers.get('etag') ?? '',
-                  cachedAt: Date.now(),
-                });
+                  cachedPublicBucketMap.set(bucket, {
+                    reels: rawReels,
+                    hasMore: nextMore,
+                    mode: nextMode,
+                    anchor: nextAnchor,
+                    phase: nextPhase,
+                    cursorRandKey: nextCursorRandKey,
+                    minCreatedAt,
+                    maxCreatedAt,
+                    etag: res.headers.get('etag') ?? '',
+                    cachedAt: Date.now(),
+                  });
 
-                const uniquePage = dedupeReelsAgainstSession(
-                  shuffleDiverseCreators(rawReels),
-                  seenIdsRef.current,
-                  seenYoutubeIdsRef.current,
-                );
-                ringModeRef.current = nextMode;
-                if (nextMode === 'createdAt_fallback') {
-                  createdAtShardsRef.current = buildCreatedAtShards(minCreatedAt, maxCreatedAt);
+                  const uniquePage = dedupeReelsAgainstSession(
+                    shuffleDiverseCreators(rawReels),
+                    seenIdsRef.current,
+                    seenYoutubeIdsRef.current,
+                    isReelInWeeklyHistory,
+                  );
+                  ringModeRef.current = nextMode;
+                  if (nextMode === 'createdAt_fallback') {
+                    createdAtShardsRef.current = buildCreatedAtShards(minCreatedAt, maxCreatedAt);
+                  }
+                  if (uniquePage.length >= 6 || !nextMore) {
+                    setHasMore(nextMore);
+                    setReels(uniquePage);
+                    return;
+                  }
+                  publicSeedItems = uniquePage;
                 }
-                setHasMore(nextMore);
-                setReels(uniquePage);
-                return;
               }
             } catch {
               // Fall through cleanly to direct Firestore multi-shard discovery
@@ -487,8 +507,8 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
           try {
             nextItems = await queryRandKeyShardsStep();
             stillHasMore = randShardsRef.current.some((s) => !s.done);
-            if (nextItems.length === 0 && !reset) {
-              // Fall back cleanly if legacy docs have not finished receiving randKey
+            if (nextItems.length === 0) {
+              // Fall back cleanly if legacy docs have not finished receiving randKey or shards skipped unkeyed regions
               ringModeRef.current = 'createdAt_fallback';
               createdAtShardsRef.current = buildCreatedAtShards(null, Date.now());
             }
@@ -507,10 +527,9 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
           stillHasMore = createdAtShardsRef.current.some((s) => !s.done);
         }
 
+        const mergedBatch = shuffleDiverseCreators([...publicSeedItems, ...nextItems]);
         setHasMore(stillHasMore);
-        setReels((prev) =>
-          reset ? nextItems : [...prev, ...shuffleDiverseCreators(nextItems)],
-        );
+        setReels((prev) => (reset ? mergedBatch : [...prev, ...mergedBatch]));
       } catch (err) {
         if (import.meta.env.DEV) {
           console.error('[ReelsFeed] Failed to load reels:', err);
@@ -566,6 +585,15 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
     }
   }, [activeSlot, appForeground, isTabActive, slots]);
 
+  // Record active foreground Reel in persistent 7-day history so watched/tapped Reels never repeat for a week
+  useEffect(() => {
+    if (!isTabActive || !appForeground || devPreview) return;
+    const slot = slots[activeSlot];
+    if (slot?.kind === 'reel') {
+      markReelWatchedInWeeklyHistory(slot.reel.id, slot.reel.youtubeId);
+    }
+  }, [activeSlot, appForeground, devPreview, isTabActive, slots]);
+
   // Cleanup all players on unmount
   useEffect(() => () => pauseAllReelPlayers(), []);
 
@@ -584,6 +612,11 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
     setHasMore(true);
     void loadPage(true);
   }, [loadPage]);
+
+  const handleResetWeeklyHistory = useCallback(() => {
+    clearWeeklyWatchedHistory();
+    handleStartFreshMix();
+  }, [handleStartFreshMix]);
 
   const handleSlotReady = useCallback(
     (slotIndex: number) => {
@@ -637,7 +670,7 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
     if (!isTabActive || !appForeground || !currentActiveYoutubeId || isCurrentActiveReady) {
       return;
     }
-    const timer = window.setTimeout(() => setReleasedSlotKey(activeSlotKey), 1700);
+    const timer = window.setTimeout(() => setReleasedSlotKey(activeSlotKey), 1100);
     return () => window.clearTimeout(timer);
   }, [activeSlotKey, appForeground, currentActiveYoutubeId, isCurrentActiveReady, isTabActive]);
 
@@ -688,7 +721,7 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
     if (activePreloadSlotIdx < 0) return;
     const slot = slots[activePreloadSlotIdx];
     if (!slot || slot.kind !== 'reel') return;
-    const timeoutMs = activePreloadSlotIdx === 0 && !isTabActive ? 3600 : 2400;
+    const timeoutMs = activePreloadSlotIdx === 0 && !isTabActive ? 2800 : 1500;
     const timer = window.setTimeout(() => {
       handlePreloadComplete(slot.reel.youtubeId);
     }, timeoutMs);
@@ -962,10 +995,18 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
           }}
         >
           <Icon name="reels" size={36} style={{ color: 'var(--emerald)' }} />
-          <h2 style={{ fontSize: '20px', color: '#FFFFFF' }}>No Reels yet</h2>
-          <p style={{ fontSize: '14px', color: 'rgba(255,255,255,0.68)', maxWidth: '260px' }}>
-            Curated short videos added by our team will appear here soon.
+          <h2 style={{ fontSize: '20px', color: '#FFFFFF' }}>All Reels watched</h2>
+          <p style={{ fontSize: '14px', color: 'rgba(255,255,255,0.72)', maxWidth: '280px' }}>
+            Every unseen Reel from the past 7 days has been watched. Fresh uploads appear here automatically.
           </p>
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+            <Button size="sm" variant="primary" onClick={handleStartFreshMix}>
+              Check for new Reels
+            </Button>
+            <Button size="sm" variant="secondary" onClick={handleResetWeeklyHistory}>
+              Reset 7-day history
+            </Button>
+          </div>
         </div>
       </div>
     );
@@ -995,9 +1036,14 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
                 <p style={{ fontSize: '14px', color: 'rgba(255,255,255,0.72)', maxWidth: '280px' }}>
                   No videos were repeated during this scroll session ({visibleReels.length} watched).
                 </p>
-                <Button size="sm" variant="primary" onClick={handleStartFreshMix}>
-                  Shuffle fresh mix
-                </Button>
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                  <Button size="sm" variant="primary" onClick={handleStartFreshMix}>
+                    Shuffle fresh mix
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={handleResetWeeklyHistory}>
+                    Reset 7-day history
+                  </Button>
+                </div>
               </div>
             </div>
           );

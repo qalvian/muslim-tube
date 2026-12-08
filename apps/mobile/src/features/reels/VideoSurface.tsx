@@ -211,7 +211,10 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
       try {
         player.setPlaybackQuality?.(getInitialQualityHint());
         player.mute();
-        player.loadVideoById(vidId);
+        player.loadVideoById({
+          videoId: vidId,
+          suggestedQuality: getInitialQualityHint(),
+        });
       } catch {
         preloadingBufferRef.current = false;
         onPreloadCompleteRef.current?.(vidId);
@@ -237,10 +240,12 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
           hasSeenPlayOrBuffer = true;
         }
         const wantsInitialLead = targetFracRef.current >= 0.55;
-        const reachedFraction = frac >= targetFracRef.current;
+        const reachedFraction = wantsInitialLead
+          ? frac >= targetFracRef.current
+          : frac >= Math.min(targetFracRef.current, 0.16);
         const reachedTimeBudget = wantsInitialLead
-          ? (hasSeenPlayOrBuffer && elapsed >= 2600) || elapsed >= 3600
-          : (hasSeenPlayOrBuffer && elapsed >= 1500) || elapsed >= 2300;
+          ? (hasSeenPlayOrBuffer && elapsed >= 1500) || elapsed >= 2300
+          : (hasSeenPlayOrBuffer && elapsed >= 650) || elapsed >= 1350;
         if (reachedFraction || reachedTimeBudget) {
           finishSilentPreload(player, vidId);
         }
@@ -261,7 +266,7 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
         } catch {
           // ignore
         }
-      }, 1800);
+      }, 2600);
     },
     [clearHdUpgradeTimer],
   );
@@ -300,8 +305,17 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
       if (mode === 'hosted-fallback') {
         sendHostedCommand({ type: 'load', videoId: id, autoplay });
       } else if (ytPlayerRef.current && readyRef.current) {
-        if (autoplay) ytPlayerRef.current.loadVideoById(id);
-        else ytPlayerRef.current.cueVideoById(id);
+        if (autoplay) {
+          ytPlayerRef.current.loadVideoById({
+            videoId: id,
+            suggestedQuality: getInitialQualityHint(),
+          });
+        } else {
+          ytPlayerRef.current.cueVideoById({
+            videoId: id,
+            suggestedQuality: getInitialQualityHint(),
+          });
+        }
       }
     },
   }));
@@ -368,14 +382,21 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
                 preloadingBufferRef.current = false;
                 if (mutedRef.current) target.mute();
                 else target.unMute();
+                target.setPlaybackQuality?.(getInitialQualityHint());
                 target.playVideo();
                 scheduleGradualHdUpgrade(target);
               } else if (preloadRef.current && preloadedIdRef.current !== loadedIdRef.current) {
-                target.cueVideoById(loadedIdRef.current);
+                target.cueVideoById({
+                  videoId: loadedIdRef.current,
+                  suggestedQuality: getInitialQualityHint(),
+                });
                 startSilentPreload(target, loadedIdRef.current);
               } else {
                 target.mute();
-                target.cueVideoById(loadedIdRef.current);
+                target.cueVideoById({
+                  videoId: loadedIdRef.current,
+                  suggestedQuality: getInitialQualityHint(),
+                });
               }
               onReady?.();
             },
@@ -524,14 +545,23 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
         claimExclusivePlayback(instanceIdRef.current!);
         if (muted) ytPlayerRef.current.mute();
         else ytPlayerRef.current.unMute();
-        ytPlayerRef.current.loadVideoById(youtubeId);
+        ytPlayerRef.current.loadVideoById({
+          videoId: youtubeId,
+          suggestedQuality: getInitialQualityHint(),
+        });
         scheduleGradualHdUpgrade(ytPlayerRef.current);
       } else if (preload) {
-        ytPlayerRef.current.cueVideoById(youtubeId);
+        ytPlayerRef.current.cueVideoById({
+          videoId: youtubeId,
+          suggestedQuality: getInitialQualityHint(),
+        });
         startSilentPreload(ytPlayerRef.current, youtubeId);
       } else {
         ytPlayerRef.current.mute();
-        ytPlayerRef.current.cueVideoById(youtubeId);
+        ytPlayerRef.current.cueVideoById({
+          videoId: youtubeId,
+          suggestedQuality: getInitialQualityHint(),
+        });
       }
     }
   }, [
