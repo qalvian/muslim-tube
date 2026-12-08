@@ -92,6 +92,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const lastBgSyncRef = useRef(0);
 
   const [ready, setReady] = useState(devPreview);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const inflightHydrateRef = useRef<{ uid: string; promise: Promise<void> } | null>(null);
   const [user, setUser] = useState<AuthUserSummary | null>(() =>
     devPreview
       ? {
@@ -132,62 +134,83 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const hydrateUser = useCallback(async (firebaseUser: User | null) => {
     if (!firebaseUser) {
+      inflightHydrateRef.current = null;
       setUser(null);
       setProfileState(null);
       setSession(null);
+      setProfileLoading(false);
       setReady(true);
       return;
     }
 
-    setUser(toSummary(firebaseUser));
-
-    // Hydrate non-privileged display state quickly while fetching verified server session.
-    // Security-sensitive fields (role, suspended) NEVER come from localStorage.
-    try {
-      localStorage.removeItem(`${LEGACY_SESSION_CACHE_PREFIX}${firebaseUser.uid}`);
-    } catch {
-      // ignore
+    if (inflightHydrateRef.current && inflightHydrateRef.current.uid === firebaseUser.uid) {
+      return inflightHydrateRef.current.promise;
     }
 
-    const cachedProfile = readCachedJson<UserProfile>(`${PROFILE_CACHE_PREFIX}${firebaseUser.uid}`);
-    const cachedQuota = readCachedJson<CachedQuotaSnapshot>(`${QUOTA_CACHE_PREFIX}${firebaseUser.uid}`);
-    const tokenResult = await firebaseUser.getIdTokenResult().catch(() => null);
-    const verifiedTokenRole = tokenResult ? claimRoleFromToken(tokenResult.claims) : 'user';
-    const optimisticSession: SessionResponse | null = cachedQuota
-      ? {
-          uid: firebaseUser.uid,
-          email: firebaseUser.email ?? '',
-          role: verifiedTokenRole,
-          roleUpdated: false,
-          suspended: false,
-          ...cachedQuota,
+    const runHydration = async () => {
+      const cachedProfile = readCachedJson<UserProfile>(`${PROFILE_CACHE_PREFIX}${firebaseUser.uid}`);
+      const cachedQuota = readCachedJson<CachedQuotaSnapshot>(`${QUOTA_CACHE_PREFIX}${firebaseUser.uid}`);
+      const hasCompletedCachedProfile = Boolean(cachedProfile?.profileCompleted);
+
+      setUser(toSummary(firebaseUser));
+      if (!hasCompletedCachedProfile) {
+        setProfileLoading(true);
+      }
+
+      // Hydrate non-privileged display state quickly while fetching verified server session.
+      // Security-sensitive fields (role, suspended) NEVER come from localStorage.
+      try {
+        localStorage.removeItem(`${LEGACY_SESSION_CACHE_PREFIX}${firebaseUser.uid}`);
+      } catch {
+        // ignore
+      }
+
+      const tokenResult = await firebaseUser.getIdTokenResult().catch(() => null);
+      const verifiedTokenRole = tokenResult ? claimRoleFromToken(tokenResult.claims) : 'user';
+      const optimisticSession: SessionResponse | null = cachedQuota
+        ? {
+            uid: firebaseUser.uid,
+            email: firebaseUser.email ?? '',
+            role: verifiedTokenRole,
+            roleUpdated: false,
+            suspended: false,
+            ...cachedQuota,
+          }
+        : null;
+
+      if (cachedProfile) setProfileState(cachedProfile);
+      if (optimisticSession) setSession(optimisticSession);
+      if (hasCompletedCachedProfile && optimisticSession) setReady(true);
+
+      try {
+        const [loadedProfile, syncedSession] = await Promise.all([
+          fetchUserProfile(firebaseUser.uid).catch(() => cachedProfile),
+          syncServerSession(firebaseUser).catch(() => optimisticSession),
+        ]);
+        setProfileState(loadedProfile ?? null);
+        setSession(syncedSession ?? null);
+        if (loadedProfile) writeCachedJson(`${PROFILE_CACHE_PREFIX}${firebaseUser.uid}`, loadedProfile);
+        if (syncedSession) {
+          writeCachedJson(
+            `${QUOTA_CACHE_PREFIX}${firebaseUser.uid}`,
+            extractQuotaSnapshot(syncedSession),
+          );
+          if (syncedSession.roleUpdated) {
+            invalidateStaffBadgesCache();
+          }
         }
-      : null;
-
-    if (cachedProfile) setProfileState(cachedProfile);
-    if (optimisticSession) setSession(optimisticSession);
-    if (cachedProfile && optimisticSession) setReady(true);
-
-    try {
-      const [loadedProfile, syncedSession] = await Promise.all([
-        fetchUserProfile(firebaseUser.uid).catch(() => cachedProfile),
-        syncServerSession(firebaseUser).catch(() => optimisticSession),
-      ]);
-      setProfileState(loadedProfile ?? null);
-      setSession(syncedSession ?? null);
-      if (loadedProfile) writeCachedJson(`${PROFILE_CACHE_PREFIX}${firebaseUser.uid}`, loadedProfile);
-      if (syncedSession) {
-        writeCachedJson(
-          `${QUOTA_CACHE_PREFIX}${firebaseUser.uid}`,
-          extractQuotaSnapshot(syncedSession),
-        );
-        if (syncedSession.roleUpdated) {
-          invalidateStaffBadgesCache();
+      } finally {
+        setProfileLoading(false);
+        setReady(true);
+        if (inflightHydrateRef.current?.uid === firebaseUser.uid) {
+          inflightHydrateRef.current = null;
         }
       }
-    } finally {
-      setReady(true);
-    }
+    };
+
+    const promise = runHydration();
+    inflightHydrateRef.current = { uid: firebaseUser.uid, promise };
+    return promise;
   }, []);
 
   useEffect(() => {
@@ -355,6 +378,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthContextValue>(
     () => ({
       ready,
+      profileLoading,
       user,
       profile,
       session,
@@ -369,6 +393,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }),
     [
       ready,
+      profileLoading,
       user,
       profile,
       session,

@@ -633,7 +633,9 @@ export default function ProfileScreen() {
             className="mt-profile-shortcut-btn"
             onClick={() => handleSelectContribTab('saved')}
           >
-            <Icon name="reels" size={20} />
+            <span className="mt-profile-shortcut-icon">
+              <Icon name="reels" size={19} />
+            </span>
             <span>Saved Reels</span>
           </button>
           <button
@@ -645,7 +647,9 @@ export default function ProfileScreen() {
               setEditOpen(true);
             }}
           >
-            <Icon name="edit" size={20} />
+            <span className="mt-profile-shortcut-icon">
+              <Icon name="edit" size={19} />
+            </span>
             <span>Edit Name</span>
           </button>
           <button
@@ -656,7 +660,9 @@ export default function ProfileScreen() {
               setSettingsOpen(true);
             }}
           >
-            <Icon name="settings" size={20} />
+            <span className="mt-profile-shortcut-icon">
+              <Icon name="settings" size={19} />
+            </span>
             <span>Settings</span>
           </button>
         </section>
@@ -1279,6 +1285,14 @@ export default function ProfileScreen() {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
               {PROFILE_THEME_OPTIONS.map((opt) => {
                 const active = customPrefs.theme === opt.id;
+                const swatch =
+                  opt.id === 'toy'
+                    ? 'linear-gradient(135deg, #d1fae5 0%, #93c5fd 55%, #fde047 100%)'
+                    : opt.id === 'liquid'
+                      ? 'linear-gradient(135deg, #f3f7f5 0%, #dce4e0 100%)'
+                      : opt.id === 'royal'
+                        ? 'linear-gradient(135deg, #071913 0%, #eab308 100%)'
+                        : 'linear-gradient(135deg, #ffffff 0%, #d1fae5 100%)';
                 return (
                   <button
                     key={opt.id}
@@ -1297,9 +1311,25 @@ export default function ProfileScreen() {
                       borderColor: active ? 'var(--emerald)' : 'var(--stroke)',
                       background: active ? 'var(--mint)' : 'var(--surface-tint)',
                       color: active ? 'var(--emerald-deep)' : 'var(--ink)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '5px',
                     }}
                   >
-                    <div style={{ fontSize: '13.5px', fontWeight: 800 }}>{opt.label}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                      <span style={{ fontSize: '13.5px', fontWeight: 800 }}>{opt.label}</span>
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          width: '16px',
+                          height: '16px',
+                          borderRadius: '999px',
+                          background: swatch,
+                          border: '1px solid rgba(16, 25, 21, 0.16)',
+                          flexShrink: 0,
+                        }}
+                      />
+                    </div>
                     <div style={{ fontSize: '11.5px', opacity: 0.78 }}>{opt.tagline}</div>
                   </button>
                 );

@@ -4,12 +4,14 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content"
+      content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#FFFFFF" />
-    <meta name="color-scheme" content="light" />
-    <link rel="icon" type="image/png" href="/favicon.png" />
-    <link rel="apple-touch-icon" href="/favicon.png" />
+    <meta name="theme-color" content="#0D9468" />
+    <meta
+      name="description"
+      content="MuslimTube — Curated Islamic videos, Reels, photos, and uplifting community reflections."
+    />
+    <link rel="icon" type="image/png" href="/icon-192.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="preconnect" href="https://www.youtube.com" crossorigin />
@@ -21,20 +23,222 @@
       href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Merriweather:wght@400;700&family=Noto+Naskh+Arabic:wght@400;600;700&family=Noto+Nastaliq+Urdu:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Nunito:wght@600;700;800&family=Outfit:wght@500;700;800&family=Playfair+Display:wght@600;700;800&family=Plus+Jakarta+Sans:wght@500;700;800&family=Scheherazade+New:wght@400;700&display=swap"
     />
     <title>MuslimTube</title>
-    <script>!function(){var r=document.documentElement,pref='auto',nav='auto';try{var raw=localStorage.getItem('mt_app_settings_v2');if(raw){var p=JSON.parse(raw);if(p&&(p.performanceMode==='smooth'||p.performanceMode==='fancy'||p.performanceMode==='auto'))pref=p.performanceMode;if(p&&(p.navStyle==='solid'||p.navStyle==='glass'||p.navStyle==='liquid'||p.navStyle==='auto'))nav=p.navStyle}}catch(e){}var rm=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches,c=navigator.connection||navigator.mozConnection||navigator.webkitConnection,save=Boolean(c&&c.saveData),slow=Boolean(c&&(c.effectiveType==='slow-2g'||c.effectiveType==='2g')),mem=typeof navigator.deviceMemory==='number'?navigator.deviceMemory:4,cores=typeof navigator.hardwareConcurrency==='number'?navigator.hardwareConcurrency:4,t='high';if(pref==='smooth'||rm||save||mem<=2||cores<=2)t='low';else if(pref==='auto'&&(slow||mem<=4||cores<=4))t='mid';else if(pref==='fancy'&&rm)t='mid';var rn=nav==='auto'?(t==='low'?'solid':(t==='mid'?'glass':'liquid')):nav;r.dataset.perf=t;r.dataset.navStyle=rn;r.dataset.motion=(rm||t==='low')?'reduced':'full';r.dataset.blur=rn==='solid'?'none':(rn==='glass'?'lite':'full');if(t==='low')r.classList.add('low-end')}();</script>
+    <script>!function(){var r=document.documentElement,pref='auto',nav='auto';try{if(sessionStorage.getItem('mt_splash_shown')==='1')r.classList.add('no-boot-splash')}catch(e){}try{var raw=localStorage.getItem('mt_app_settings_v2');if(raw){var p=JSON.parse(raw);if(p&&(p.performanceMode==='smooth'||p.performanceMode==='fancy'||p.performanceMode==='auto'))pref=p.performanceMode;if(p&&(p.navStyle==='solid'||p.navStyle==='glass'||p.navStyle==='liquid'||p.navStyle==='auto'))nav=p.navStyle}}catch(e){}var rm=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches,c=navigator.connection||navigator.mozConnection||navigator.webkitConnection,save=Boolean(c&&c.saveData),slow=Boolean(c&&(c.effectiveType==='slow-2g'||c.effectiveType==='2g')),mem=typeof navigator.deviceMemory==='number'?navigator.deviceMemory:4,cores=typeof navigator.hardwareConcurrency==='number'?navigator.hardwareConcurrency:4,t='high';if(pref==='smooth'||rm||save||mem<=2||cores<=2)t='low';else if(pref==='auto'&&(slow||mem<=4||cores<=4))t='mid';else if(pref==='fancy'&&rm)t='mid';var rn=nav==='auto'?(t==='low'?'solid':(t==='mid'?'glass':'liquid')):nav;r.dataset.perf=t;r.dataset.navStyle=rn;r.dataset.motion=(rm||t==='low')?'reduced':'full';r.dataset.blur=rn==='solid'?'none':(rn==='glass'?'lite':'full');if(t==='low')r.classList.add('low-end')}();</script>
     <style>
       html,
       body {
         margin: 0;
         padding: 0;
-        background-color: #ffffff;
+        background-color: #f4faf6;
         color: #0b1410;
         overscroll-behavior-y: contain;
         -webkit-tap-highlight-color: transparent;
       }
+      html.no-boot-splash #mt-boot-splash {
+        display: none !important;
+      }
+      #mt-boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: radial-gradient(circle at 50% 38%, #ffffff 0%, #f1f9f4 58%, #e2f3ea 100%);
+        overflow: hidden;
+        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        transition: clip-path 440ms cubic-bezier(0.22, 1, 0.36, 1), opacity 420ms ease;
+        clip-path: circle(130% at 50% 50%);
+      }
+      #mt-boot-splash.mt-boot-splash--exit {
+        clip-path: circle(0% at 50% 50%);
+        opacity: 0;
+        pointer-events: none;
+      }
+      .mt-bs-blob-a {
+        position: absolute;
+        width: 380px;
+        height: 380px;
+        top: 6%;
+        left: -90px;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(167, 243, 208, 0.56) 0%, rgba(221, 241, 230, 0) 70%);
+        animation: mtBsFloatA 1.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      }
+      .mt-bs-blob-b {
+        position: absolute;
+        width: 340px;
+        height: 340px;
+        bottom: 4%;
+        right: -80px;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(13, 148, 104, 0.2) 0%, rgba(14, 159, 114, 0) 70%);
+        animation: mtBsFloatB 1.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      }
+      .mt-bs-wrap {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+      }
+      .mt-bs-mark-stage {
+        position: relative;
+        width: 152px;
+        height: 152px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .mt-bs-ring-inner,
+      .mt-bs-ring-outer {
+        position: absolute;
+        border-radius: 999px;
+        border: 1.5px solid rgba(13, 148, 104, 0.36);
+        opacity: 0;
+      }
+      .mt-bs-ring-inner {
+        inset: 12px;
+        animation: mtBsPulse 1.3s cubic-bezier(0.16, 1, 0.3, 1) 60ms forwards;
+      }
+      .mt-bs-ring-outer {
+        inset: -4px;
+        border-color: rgba(217, 169, 56, 0.42);
+        animation: mtBsPulse 1.45s cubic-bezier(0.16, 1, 0.3, 1) 200ms forwards;
+      }
+      .mt-bs-orbit {
+        position: absolute;
+        inset: 4px;
+        border-radius: 999px;
+        background: conic-gradient(
+          from 0deg,
+          rgba(13, 148, 104, 0) 0deg 250deg,
+          rgba(234, 179, 8, 0.8) 320deg,
+          rgba(13, 148, 104, 0.9) 360deg
+        );
+        -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+        mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+        animation: mtBsOrbit 1.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      }
+      .mt-bs-emblem {
+        position: relative;
+        z-index: 2;
+        width: 96px;
+        height: 96px;
+        border-radius: 26px;
+        overflow: hidden;
+        box-shadow: 0 20px 42px rgba(6, 52, 36, 0.24), 0 6px 14px rgba(6, 52, 36, 0.14);
+        animation: mtBsPop 540ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      }
+      .mt-bs-sheen {
+        position: absolute;
+        inset-block: -20%;
+        left: -70%;
+        width: 48%;
+        background: linear-gradient(108deg, transparent 0%, rgba(255, 255, 255, 0.52) 50%, transparent 100%);
+        transform: skewX(-20deg);
+        animation: mtBsSheen 820ms ease-in-out 240ms forwards;
+      }
+      .mt-bs-title {
+        font-size: 27px;
+        font-weight: 800;
+        letter-spacing: -0.03em;
+        color: #0b1410;
+        opacity: 0;
+        animation: mtBsRise 380ms cubic-bezier(0.22, 1, 0.36, 1) 140ms forwards;
+      }
+      .mt-bs-rule {
+        width: 58px;
+        height: 2.5px;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #0d9468 0%, #eab308 100%);
+        transform: scaleX(0);
+        animation: mtBsRule 440ms cubic-bezier(0.22, 1, 0.36, 1) 240ms forwards;
+      }
+      .mt-bs-sub {
+        font-size: 11.5px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: #09694a;
+        opacity: 0;
+        animation: mtBsRise 340ms cubic-bezier(0.22, 1, 0.36, 1) 300ms forwards;
+      }
+      @keyframes mtBsPop {
+        0% { transform: scale(0.76) translateY(10px); opacity: 0.2; }
+        100% { transform: scale(1) translateY(0); opacity: 1; }
+      }
+      @keyframes mtBsOrbit {
+        0% { transform: rotate(-60deg) scale(0.86); opacity: 0; }
+        25% { opacity: 1; }
+        100% { transform: rotate(300deg) scale(1.06); opacity: 0; }
+      }
+      @keyframes mtBsPulse {
+        0% { transform: scale(0.72); opacity: 0.78; }
+        100% { transform: scale(1.42); opacity: 0; }
+      }
+      @keyframes mtBsSheen {
+        0% { left: -70%; }
+        100% { left: 145%; }
+      }
+      @keyframes mtBsRise {
+        0% { opacity: 0; transform: translateY(8px); }
+        100% { opacity: 1; transform: translateY(0); }
+      }
+      @keyframes mtBsRule {
+        0% { transform: scaleX(0); opacity: 0; }
+        100% { transform: scaleX(1); opacity: 1; }
+      }
+      @keyframes mtBsFloatA {
+        0% { transform: translate3d(-14px, 12px, 0) scale(0.86); opacity: 0.4; }
+        100% { transform: translate3d(20px, -10px, 0) scale(1.12); opacity: 1; }
+      }
+      @keyframes mtBsFloatB {
+        0% { transform: translate3d(14px, -12px, 0) scale(0.86); opacity: 0.35; }
+        100% { transform: translate3d(-18px, 10px, 0) scale(1.1); opacity: 0.96; }
+      }
     </style>
   </head>
   <body>
+    <div id="mt-boot-splash" aria-hidden="true">
+      <div class="mt-bs-blob-a"></div>
+      <div class="mt-bs-blob-b"></div>
+      <div class="mt-bs-wrap">
+        <div class="mt-bs-mark-stage">
+          <span class="mt-bs-ring-outer"></span>
+          <span class="mt-bs-ring-inner"></span>
+          <span class="mt-bs-orbit"></span>
+          <div class="mt-bs-emblem">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="96" height="96" style="display:block">
+              <defs>
+                <linearGradient id="bsBg" x1="100" y1="60" x2="920" y2="960" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#031e15"/>
+                  <stop offset="52%" stop-color="#064732"/>
+                  <stop offset="100%" stop-color="#0a7551"/>
+                </linearGradient>
+                <linearGradient id="bsGold" x1="200" y1="180" x2="824" y2="844" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#fef9c3"/>
+                  <stop offset="40%" stop-color="#facc15"/>
+                  <stop offset="76%" stop-color="#d97706"/>
+                  <stop offset="100%" stop-color="#f59e0b"/>
+                </linearGradient>
+              </defs>
+              <rect width="1024" height="1024" fill="url(#bsBg)"/>
+              <rect x="216" y="216" width="592" height="592" rx="164" fill="url(#bsGold)"/>
+              <rect x="248" y="248" width="528" height="528" rx="136" fill="#042419"/>
+              <path d="M 358 636 V 396 C 358 372 387 360 404 377 L 512 485 L 620 377 C 637 360 666 372 666 396 V 636 C 666 658 648 676 626 676 C 604 676 586 658 586 636 V 518 L 538 566 C 524 580 500 580 486 566 L 438 518 V 636 C 438 658 420 676 398 676 C 376 676 358 658 358 636 Z" fill="#ffffff"/>
+              <circle cx="512" cy="364" r="24" fill="url(#bsGold)"/>
+            </svg>
+            <span class="mt-bs-sheen"></span>
+          </div>
+        </div>
+        <div class="mt-bs-title">MuslimTube</div>
+        <div class="mt-bs-rule"></div>
+        <div class="mt-bs-sub">Faith &middot; Focus &middot; Community</div>
+      </div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

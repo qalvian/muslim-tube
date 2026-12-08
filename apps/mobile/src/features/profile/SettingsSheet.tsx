@@ -749,6 +749,37 @@ export function SettingsSheet({ open, onClose, onOpenLegal }: SettingsSheetProps
 
                 <button
                   type="button"
+                  onClick={() => {
+                    haptics.light();
+                    onClose();
+                    window.dispatchEvent(new Event('mt-open-welcome-guide'));
+                  }}
+                  style={{
+                    minHeight: '46px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                    paddingInline: '2px',
+                  }}
+                >
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      fontSize: '14.5px',
+                      fontWeight: 600,
+                    }}
+                  >
+                    <Icon name="reels" size={18} style={{ color: 'var(--emerald-deep)' }} />
+                    <span>Welcome &amp; Contribution Guide</span>
+                  </span>
+                  <Icon name="chevron-right" size={18} style={{ color: 'var(--text-dim)' }} />
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => onOpenLegal('terms')}
                   style={{
                     minHeight: '46px',

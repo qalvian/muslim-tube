@@ -14,10 +14,10 @@ export const PROFILE_THEME_OPTIONS: ReadonlyArray<{
   label: string;
   tagline: string;
 }> = [
-  { id: 'classic', label: 'Studio Clean', tagline: 'Crisp stone & mint' },
-  { id: 'toy', label: 'Toy Blocks', tagline: '3D candy tactile' },
-  { id: 'liquid', label: 'Neumorph', tagline: 'Sculpted soft UI' },
-  { id: 'royal', label: 'Midnight Ink', tagline: 'Charcoal & gold' },
+  { id: 'classic', label: 'Studio Clean', tagline: 'One UI precision' },
+  { id: 'toy', label: 'Toy Blocks', tagline: 'Tactile 3D hardware' },
+  { id: 'liquid', label: 'Neumorph', tagline: 'Sculpted matte depth' },
+  { id: 'royal', label: 'Midnight Ink', tagline: 'Obsidian & 24k gold' },
 ];
 
 export const PROFILE_SECTION_META: Record<

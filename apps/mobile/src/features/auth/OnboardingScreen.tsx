@@ -8,6 +8,7 @@ import { getFirebaseDb } from '@/lib/firebase';
 import { haptics } from '@/lib/haptics';
 import { BottomSheet, useDialog } from '@/overlays';
 import { useAuth } from './authContext';
+import { markWelcomeWalkthroughPending } from './WelcomeWalkthrough';
 
 export default function OnboardingScreen() {
   const { user, setProfile, signOut, refreshSession } = useAuth();
@@ -98,6 +99,7 @@ export default function OnboardingScreen() {
       }
 
       haptics.success();
+      markWelcomeWalkthroughPending(user.uid);
       setProfile({ uid: user.uid, ...profileData, verifiedName: user.displayName ?? cleanName });
       void refreshSession().catch(() => {});
       toast({ message: 'Welcome to MuslimTube', tone: 'success' });

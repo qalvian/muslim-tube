@@ -10,6 +10,7 @@ export interface AuthUserSummary {
 
 export interface AuthContextValue {
   ready: boolean;
+  profileLoading: boolean;
   user: AuthUserSummary | null;
   profile: UserProfile | null;
   session: SessionResponse | null;
