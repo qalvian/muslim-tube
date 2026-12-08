@@ -1,21 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
-import { AnimatePresence, m } from 'motion/react';
 import {
   collection,
   doc,
+  endBefore,
   getDoc,
   getDocs,
-  getDocsFromCache,
   limit,
   orderBy,
   query,
   startAfter,
+  startAt,
   where,
-  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
-import { REPORT_REASONS, type ReelRecord } from '@muslimtube/shared';
+import {
+  REELS_RING_BUCKETS,
+  REPORT_REASONS,
+  bucketToAnchor,
+  dedupeReelsAgainstSession,
+  filterAndAdvanceRingBatch,
+  fisherYatesShuffle,
+  pickRandomBucket,
+  type ReelRecord,
+  type RingPhaseState,
+} from '@muslimtube/shared';
 import { Button, Icon } from '@/design/components';
 import { useAuth } from '@/features/auth/authContext';
 import { apiRequest } from '@/lib/api';
@@ -38,7 +47,31 @@ interface ReelsFeedProps {
 }
 
 const PAGE_SIZE = 10;
-let cachedPublicReels: { reels: ReelRecord[]; hasMore: boolean; nextCursor: number | null; etag: string } | null = null;
+const PUBLIC_BUCKET_CACHE_TTL_MS = 10_000;
+const cachedPublicBucketMap = new Map<
+  number,
+  {
+    reels: ReelRecord[];
+    hasMore: boolean;
+    mode: 'randKey' | 'createdAt_fallback';
+    anchor: number;
+    phase: 1 | 2;
+    cursorRandKey: number | null;
+    minCreatedAt: number | null;
+    maxCreatedAt: number | null;
+    etag: string;
+    cachedAt: number;
+  }
+>();
+
+interface CreatedAtRingState {
+  anchorTs: number;
+  minTs: number;
+  maxTs: number;
+  phase: 1 | 2;
+  cursorTs: number | null;
+  exhausted: boolean;
+}
 
 export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
   const { user, session } = useAuth();
@@ -54,19 +87,30 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
   const [activeSlot, setActiveSlot] = useState(0);
   const [appForeground, setAppForeground] = useState(true);
   const [surfaceMode, setSurfaceMode] = useState<SurfaceMode>('direct');
-  const [endNoticeVisible, setEndNoticeVisible] = useState(false);
   const [settledPreloadIds, setSettledPreloadIds] = useState<Set<string>>(() => new Set());
 
   const containerRef = useRef<HTMLDivElement>(null);
-  const lastDocRef = useRef<QueryDocumentSnapshot | null>(null);
-  const lastCreatedAtRef = useRef<number | null>(null);
+  const sessionBucketRef = useRef<number>(-1);
+  const ringModeRef = useRef<'randKey' | 'createdAt_fallback'>('randKey');
+  const ringStateRef = useRef<RingPhaseState>({
+    anchor: 0,
+    phase: 1,
+    cursorRandKey: null,
+    exhausted: false,
+  });
+  const createdAtRingRef = useRef<CreatedAtRingState>({
+    anchorTs: 0,
+    minTs: 0,
+    maxTs: 0,
+    phase: 1,
+    cursorTs: null,
+    exhausted: false,
+  });
+  const seenIdsRef = useRef<Set<string>>(new Set());
+  const seenYoutubeIdsRef = useRef<Set<string>>(new Set());
   const loadingMoreRef = useRef(false);
-  const cacheHydratedRef = useRef(false);
   const reportedErrorsSession = useRef<Set<string>>(new Set());
   const debounceTimer = useRef<number | null>(null);
-  const endNoticeTimer = useRef<number | null>(null);
-  const ringResetTimer = useRef<number | null>(null);
-  const wrapNoticeCooldownRef = useRef(0);
   const { config: appConfig } = useAppPublicConfig();
   const { badges: staffBadges, loaded: badgesLoaded } = useStaffBadges();
   const [pinnedReelDocs, setPinnedReelDocs] = useState<Record<string, ReelRecord>>({});
@@ -119,6 +163,15 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
     };
   }, [devPreview, pinnedReelDocs, pinnedReelIds, reels]);
 
+  const pinnedYoutubeSet = useMemo(() => {
+    const out = new Set<string>();
+    for (const pid of pinnedReelIds) {
+      const found = reels.find((r) => r.id === pid) ?? pinnedReelDocs[pid];
+      if (found?.youtubeId) out.add(found.youtubeId);
+    }
+    return out;
+  }, [pinnedReelDocs, pinnedReelIds, reels]);
+
   const visibleReels = useMemo(() => {
     if (pinnedReelIds.length === 0) return reels;
     const pinnedItems: ReelRecord[] = [];
@@ -126,20 +179,23 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
       const found = reels.find((r) => r.id === pid) ?? pinnedReelDocs[pid];
       if (found) pinnedItems.push(found);
     }
-    const rest = reels.filter((r) => !pinnedReelSet.has(r.id));
+    const rest = reels.filter(
+      (r) => !pinnedReelSet.has(r.id) && (!r.youtubeId || !pinnedYoutubeSet.has(r.youtubeId)),
+    );
     return [...pinnedItems, ...rest];
-  }, [pinnedReelDocs, pinnedReelIds, pinnedReelSet, reels]);
+  }, [pinnedReelDocs, pinnedReelIds, pinnedReelSet, pinnedYoutubeSet, reels]);
 
-  // Ring list: when all reels are loaded and > 1 reel exists, place Reel #1 directly after the last reel
-  // so continuous downward scrolling never slides backward across all watched reels.
-  const hasRingClone = !hasMore && visibleReels.length > 1;
-  const slots = useMemo(() => {
-    const base = visibleReels.map((reel, idx) => ({ reel, key: reel.id, isWrapClone: false, realIndex: idx }));
-    if (hasRingClone) {
-      base.push({ reel: visibleReels[0], key: `${visibleReels[0].id}-ring-clone`, isWrapClone: true, realIndex: 0 });
+  type FeedSlot =
+    | { kind: 'reel'; reel: ReelRecord; key: string }
+    | { kind: 'end'; key: string };
+
+  const slots = useMemo<FeedSlot[]>(() => {
+    const base: FeedSlot[] = visibleReels.map((reel) => ({ kind: 'reel', reel, key: reel.id }));
+    if (!devPreview && !hasMore && visibleReels.length > 0) {
+      base.push({ kind: 'end', key: '__session_end__' });
     }
     return base;
-  }, [hasRingClone, visibleReels]);
+  }, [devPreview, hasMore, visibleReels]);
 
   const loadPage = useCallback(
     async (reset = false) => {
@@ -158,94 +214,326 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
 
       try {
         const db = getFirebaseDb();
-        const base = query(
-          collection(db, 'reels'),
-          where('active', '==', true),
-          orderBy('createdAt', 'desc'),
-          limit(PAGE_SIZE),
-        );
-        const cursor = lastDocRef.current ?? lastCreatedAtRef.current;
-        const q = !reset && cursor !== null ? query(base, startAfter(cursor)) : base;
+        const reelsCol = collection(db, 'reels');
 
-        if (reset && !cacheHydratedRef.current) {
-          cacheHydratedRef.current = true;
-          if (cachedPublicReels && cachedPublicReels.reels.length > 0) {
-            setReels(cachedPublicReels.reels);
-            lastCreatedAtRef.current = cachedPublicReels.nextCursor;
-            setHasMore(cachedPublicReels.hasMore);
-            setLoading(false);
-          } else {
-            const cached = await getDocsFromCache(base).catch(() => null);
-            if (cached && !cached.empty) {
-              setReels(
-                cached.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ReelRecord, 'id'>) })),
+        const queryRandKeyRingStep = async (): Promise<ReelRecord[]> => {
+          const collected: ReelRecord[] = [];
+          for (let attempt = 0; attempt < 4; attempt++) {
+            const state = ringStateRef.current;
+            if (state.exhausted) break;
+
+            let q;
+            if (state.phase === 1) {
+              const base = query(
+                reelsCol,
+                where('active', '==', true),
+                orderBy('randKey', 'asc'),
+                limit(PAGE_SIZE),
               );
-              setLoading(false);
+              q =
+                state.cursorRandKey !== null
+                  ? query(base, startAfter(state.cursorRandKey))
+                  : query(base, startAt(state.anchor));
+            } else {
+              if (state.anchor <= 0) {
+                ringStateRef.current = { ...state, exhausted: true };
+                break;
+              }
+              const base = query(
+                reelsCol,
+                where('active', '==', true),
+                orderBy('randKey', 'asc'),
+                endBefore(state.anchor),
+                limit(PAGE_SIZE),
+              );
+              q =
+                state.cursorRandKey !== null
+                  ? query(base, startAfter(state.cursorRandKey))
+                  : base;
+            }
+
+            const snap = await getDocs(q);
+            trackCost(
+              'firestore_read',
+              reset ? 'reels:randRingFirst' : 'reels:randRingNext',
+              Math.max(1, snap.docs.length),
+            );
+            const rawBatch: ReelRecord[] = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<ReelRecord, 'id'>),
+            }));
+
+            const advanced = filterAndAdvanceRingBatch(rawBatch, PAGE_SIZE, state);
+            ringStateRef.current = advanced.nextState;
+            const uniqueNew = dedupeReelsAgainstSession(
+              advanced.items,
+              seenIdsRef.current,
+              seenYoutubeIdsRef.current,
+            );
+            collected.push(...uniqueNew);
+
+            if (collected.length >= 4 || ringStateRef.current.exhausted) {
+              break;
+            }
+          }
+          return fisherYatesShuffle(collected);
+        };
+
+        const queryCreatedAtRingStep = async (): Promise<ReelRecord[]> => {
+          const collected: ReelRecord[] = [];
+          for (let attempt = 0; attempt < 4; attempt++) {
+            const cState = createdAtRingRef.current;
+            if (cState.exhausted) break;
+
+            const base = query(
+              reelsCol,
+              where('active', '==', true),
+              orderBy('createdAt', 'desc'),
+              limit(PAGE_SIZE),
+            );
+            const q =
+              cState.phase === 1
+                ? cState.cursorTs !== null
+                  ? query(base, startAfter(cState.cursorTs))
+                  : query(base, startAt(cState.anchorTs))
+                : cState.cursorTs !== null
+                  ? query(base, startAfter(cState.cursorTs))
+                  : base;
+
+            const snap = await getDocs(q);
+            trackCost(
+              'firestore_read',
+              reset ? 'reels:fallbackFirst' : 'reels:fallbackNext',
+              Math.max(1, snap.docs.length),
+            );
+            const rawBatch: ReelRecord[] = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<ReelRecord, 'id'>),
+            }));
+
+            if (cState.phase === 1) {
+              const lastTs = rawBatch.length > 0 ? rawBatch[rawBatch.length - 1].createdAt : null;
+              if (snap.docs.length < PAGE_SIZE) {
+                createdAtRingRef.current = {
+                  ...cState,
+                  phase: 2,
+                  cursorTs: null,
+                  exhausted: cState.anchorTs >= cState.maxTs,
+                };
+              } else {
+                createdAtRingRef.current = {
+                  ...cState,
+                  cursorTs: lastTs,
+                };
+              }
+              const uniqueNew = dedupeReelsAgainstSession(
+                rawBatch,
+                seenIdsRef.current,
+                seenYoutubeIdsRef.current,
+              );
+              collected.push(...uniqueNew);
+            } else {
+              const bounded: ReelRecord[] = [];
+              let hitAnchor = false;
+              for (const item of rawBatch) {
+                if (item.createdAt <= cState.anchorTs) {
+                  hitAnchor = true;
+                  break;
+                }
+                bounded.push(item);
+              }
+              const lastTs = bounded.length > 0 ? bounded[bounded.length - 1].createdAt : cState.cursorTs;
+              createdAtRingRef.current = {
+                ...cState,
+                cursorTs: lastTs,
+                exhausted: hitAnchor || snap.docs.length < PAGE_SIZE,
+              };
+              const uniqueNew = dedupeReelsAgainstSession(
+                bounded,
+                seenIdsRef.current,
+                seenYoutubeIdsRef.current,
+              );
+              collected.push(...uniqueNew);
+            }
+
+            if (collected.length >= 4 || createdAtRingRef.current.exhausted) {
+              break;
+            }
+          }
+          return fisherYatesShuffle(collected);
+        };
+
+        const initFallbackRingBounds = (minRaw?: number | null, maxRaw?: number | null) => {
+          const maxTs = typeof maxRaw === 'number' ? maxRaw : Date.now();
+          const minTs = typeof minRaw === 'number' ? Math.min(minRaw, maxTs) : maxTs;
+          const span = Math.max(0, maxTs - minTs);
+          const frac = sessionBucketRef.current / REELS_RING_BUCKETS;
+          const anchorTs = span > 0 ? Math.floor(maxTs - frac * span) : maxTs;
+          createdAtRingRef.current = {
+            anchorTs,
+            minTs,
+            maxTs,
+            phase: 1,
+            cursorTs: null,
+            exhausted: false,
+          };
+        };
+
+        if (reset) {
+          seenIdsRef.current = new Set();
+          seenYoutubeIdsRef.current = new Set();
+          if (sessionBucketRef.current < 0) {
+            sessionBucketRef.current = pickRandomBucket(REELS_RING_BUCKETS);
+          }
+          const bucket = sessionBucketRef.current;
+          const anchor = bucketToAnchor(bucket, REELS_RING_BUCKETS);
+          ringModeRef.current = 'randKey';
+          ringStateRef.current = {
+            anchor,
+            phase: 1,
+            cursorRandKey: null,
+            exhausted: false,
+          };
+
+          const { env } = validateEnv();
+          if (env.apiBaseUrl) {
+            try {
+              const cachedBucket = cachedPublicBucketMap.get(bucket);
+              const headers: Record<string, string> = {};
+              if (cachedBucket && Date.now() - cachedBucket.cachedAt < PUBLIC_BUCKET_CACHE_TTL_MS) {
+                const uniqueFromCache = dedupeReelsAgainstSession(
+                  fisherYatesShuffle(cachedBucket.reels),
+                  seenIdsRef.current,
+                  seenYoutubeIdsRef.current,
+                );
+                ringModeRef.current = cachedBucket.mode;
+                ringStateRef.current = {
+                  anchor: cachedBucket.anchor,
+                  phase: cachedBucket.phase,
+                  cursorRandKey: cachedBucket.cursorRandKey,
+                  exhausted: !cachedBucket.hasMore,
+                };
+                if (cachedBucket.mode === 'createdAt_fallback') {
+                  initFallbackRingBounds(cachedBucket.minCreatedAt, cachedBucket.maxCreatedAt);
+                }
+                setHasMore(cachedBucket.hasMore);
+                setReels(uniqueFromCache);
+                return;
+              }
+              if (cachedBucket?.etag) {
+                headers['If-None-Match'] = cachedBucket.etag;
+              }
+
+              const res = await fetch(`${env.apiBaseUrl}/api/reels/public?bucket=${bucket}`, {
+                headers,
+              });
+              trackCost('api_request', 'reels-public');
+              if (res.status === 304 && cachedBucket) {
+                trackCost('api_cache_hit', 'reels-public');
+                cachedBucket.cachedAt = Date.now();
+                const uniqueFromCache = dedupeReelsAgainstSession(
+                  fisherYatesShuffle(cachedBucket.reels),
+                  seenIdsRef.current,
+                  seenYoutubeIdsRef.current,
+                );
+                ringModeRef.current = cachedBucket.mode;
+                ringStateRef.current = {
+                  anchor: cachedBucket.anchor,
+                  phase: cachedBucket.phase,
+                  cursorRandKey: cachedBucket.cursorRandKey,
+                  exhausted: !cachedBucket.hasMore,
+                };
+                if (cachedBucket.mode === 'createdAt_fallback') {
+                  initFallbackRingBounds(cachedBucket.minCreatedAt, cachedBucket.maxCreatedAt);
+                }
+                setHasMore(cachedBucket.hasMore);
+                setReels(uniqueFromCache);
+                return;
+              }
+              if (res.ok) {
+                const data = (await res.json()) as {
+                  reels?: ReelRecord[];
+                  hasMore?: boolean;
+                  mode?: 'randKey' | 'createdAt_fallback';
+                  anchor?: number;
+                  phase?: 1 | 2;
+                  cursorRandKey?: number | null;
+                  minCreatedAt?: number | null;
+                  maxCreatedAt?: number | null;
+                };
+                const rawReels = Array.isArray(data.reels) ? data.reels : [];
+                const nextMore = Boolean(data.hasMore);
+                const nextMode = data.mode === 'createdAt_fallback' ? 'createdAt_fallback' : 'randKey';
+                const nextAnchor = typeof data.anchor === 'number' ? data.anchor : anchor;
+                const nextPhase = data.phase === 2 ? 2 : 1;
+                const nextCursorRandKey =
+                  typeof data.cursorRandKey === 'number' ? data.cursorRandKey : null;
+                const minCreatedAt =
+                  typeof data.minCreatedAt === 'number' ? data.minCreatedAt : null;
+                const maxCreatedAt =
+                  typeof data.maxCreatedAt === 'number' ? data.maxCreatedAt : null;
+
+                cachedPublicBucketMap.set(bucket, {
+                  reels: rawReels,
+                  hasMore: nextMore,
+                  mode: nextMode,
+                  anchor: nextAnchor,
+                  phase: nextPhase,
+                  cursorRandKey: nextCursorRandKey,
+                  minCreatedAt,
+                  maxCreatedAt,
+                  etag: res.headers.get('etag') ?? '',
+                  cachedAt: Date.now(),
+                });
+
+                const uniquePage = dedupeReelsAgainstSession(
+                  fisherYatesShuffle(rawReels),
+                  seenIdsRef.current,
+                  seenYoutubeIdsRef.current,
+                );
+                ringModeRef.current = nextMode;
+                ringStateRef.current = {
+                  anchor: nextAnchor,
+                  phase: nextPhase,
+                  cursorRandKey: nextCursorRandKey,
+                  exhausted: !nextMore,
+                };
+                if (nextMode === 'createdAt_fallback') {
+                  initFallbackRingBounds(minCreatedAt, maxCreatedAt);
+                }
+                setHasMore(nextMore);
+                setReels(uniquePage);
+                return;
+              }
+            } catch {
+              // Fall through cleanly to direct Firestore circular query
             }
           }
         }
 
-        const { env } = validateEnv();
-        if (reset && env.apiBaseUrl) {
+        let nextItems: ReelRecord[] = [];
+        let stillHasMore = false;
+
+        if (ringModeRef.current === 'randKey') {
           try {
-            const headers: Record<string, string> = {};
-            if (cachedPublicReels?.etag) {
-              headers['If-None-Match'] = cachedPublicReels.etag;
+            nextItems = await queryRandKeyRingStep();
+            stillHasMore = !ringStateRef.current.exhausted;
+          } catch (randErr) {
+            const msg = randErr instanceof Error ? randErr.message.toLowerCase() : '';
+            if (!msg.includes('index') && !msg.includes('failed-precondition')) {
+              throw randErr;
             }
-            const res = await fetch(`${env.apiBaseUrl}/api/reels/public`, { headers });
-            trackCost('api_request', 'reels-public');
-            if (res.status === 304 && cachedPublicReels) {
-              trackCost('api_cache_hit', 'reels-public');
-              lastDocRef.current = null;
-              lastCreatedAtRef.current = cachedPublicReels.nextCursor;
-              setHasMore(cachedPublicReels.hasMore);
-              setReels(cachedPublicReels.reels);
-              return;
-            }
-            if (res.ok) {
-              const data = (await res.json()) as {
-                reels?: ReelRecord[];
-                hasMore?: boolean;
-                nextCursor?: number | null;
-              };
-              const nextItems = Array.isArray(data.reels) ? data.reels : [];
-              const nextMore = Boolean(data.hasMore);
-              const nextCursor =
-                typeof data.nextCursor === 'number'
-                  ? data.nextCursor
-                  : nextItems.length > 0
-                    ? nextItems[nextItems.length - 1].createdAt
-                    : null;
-              cachedPublicReels = {
-                reels: nextItems,
-                hasMore: nextMore,
-                nextCursor,
-                etag: res.headers.get('etag') ?? '',
-              };
-              lastDocRef.current = null;
-              lastCreatedAtRef.current = nextCursor;
-              setHasMore(nextMore);
-              setReels(nextItems);
-              return;
-            }
-          } catch {
-            // Fall through cleanly to direct Firestore query
+            ringModeRef.current = 'createdAt_fallback';
+            initFallbackRingBounds(null, Date.now());
           }
         }
 
-        const snap = await getDocs(q);
-        trackCost('firestore_read', reset ? 'reels:firstPage' : 'reels:nextPage', Math.max(1, snap.docs.length));
-
-        const nextItems: ReelRecord[] = snap.docs.map((doc) => ({
-          id: doc.id,
-          ...(doc.data() as Omit<ReelRecord, 'id'>),
-        }));
-
-        if (snap.docs.length > 0) {
-          lastDocRef.current = snap.docs[snap.docs.length - 1];
-          lastCreatedAtRef.current = nextItems[nextItems.length - 1].createdAt;
+        if (ringModeRef.current === 'createdAt_fallback') {
+          nextItems = await queryCreatedAtRingStep();
+          stillHasMore = !createdAtRingRef.current.exhausted;
         }
-        setHasMore(snap.docs.length === PAGE_SIZE);
+
+        setHasMore(stillHasMore);
         setReels((prev) => (reset ? nextItems : [...prev, ...nextItems]));
       } catch (err) {
         if (import.meta.env.DEV) {
@@ -294,28 +582,30 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
     };
   }, []);
 
-  const showEndNotice = useCallback(() => {
-    const now = Date.now();
-    if (now - wrapNoticeCooldownRef.current < 1500) return;
-    wrapNoticeCooldownRef.current = now;
-    setEndNoticeVisible(true);
-    if (endNoticeTimer.current !== null) {
-      window.clearTimeout(endNoticeTimer.current);
-    }
-    endNoticeTimer.current = window.setTimeout(() => {
-      setEndNoticeVisible(false);
-    }, 2800);
-  }, []);
-
-  // Pause & mute every Reel player immediately whenever leaving Reels tab or backgrounding app
+  // Pause & mute every Reel player immediately whenever leaving Reels tab, backgrounding app, or viewing the end card
   useEffect(() => {
-    if (!isTabActive || !appForeground) {
+    const viewingEndCard = slots[activeSlot]?.kind === 'end';
+    if (!isTabActive || !appForeground || viewingEndCard) {
       pauseAllReelPlayers();
     }
-  }, [appForeground, isTabActive]);
+  }, [activeSlot, appForeground, isTabActive, slots]);
 
   // Cleanup all players on unmount
   useEffect(() => () => pauseAllReelPlayers(), []);
+
+  const handleStartFreshMix = useCallback(() => {
+    pauseAllReelPlayers();
+    haptics.light();
+    sessionBucketRef.current = pickRandomBucket(REELS_RING_BUCKETS);
+    setActiveSlot(0);
+    setSettledPreloadIds(new Set());
+    if (containerRef.current) {
+      containerRef.current.scrollTop = 0;
+    }
+    setLoading(true);
+    setHasMore(true);
+    void loadPage(true);
+  }, [loadPage]);
 
   const handlePreloadComplete = useCallback((youtubeId: string) => {
     setSettledPreloadIds((prev) => {
@@ -348,7 +638,12 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
     }
     for (const idx of candidates) {
       const slot = slots[idx];
-      if (slot && !settledPreloadIds.has(slot.reel.id) && !settledPreloadIds.has(slot.reel.youtubeId)) {
+      if (
+        slot &&
+        slot.kind === 'reel' &&
+        !settledPreloadIds.has(slot.reel.id) &&
+        !settledPreloadIds.has(slot.reel.youtubeId)
+      ) {
         return idx;
       }
     }
@@ -359,7 +654,7 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
   useEffect(() => {
     if (activePreloadSlotIdx < 0) return;
     const slot = slots[activePreloadSlotIdx];
-    if (!slot) return;
+    if (!slot || slot.kind !== 'reel') return;
     const timer = window.setTimeout(() => {
       handlePreloadComplete(slot.reel.youtubeId);
     }, 2800);
@@ -413,43 +708,7 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
     };
   }, [slots.length]);
 
-  // Instant silent reset from ring clone slot (last slot === Reel #1) back to real slot 0 with zero backward animation
-  useEffect(() => {
-    if (!hasRingClone || activeSlot !== slots.length - 1) return;
-
-    haptics.light();
-    showEndNotice();
-
-    ringResetTimer.current = window.setTimeout(() => {
-      const container = containerRef.current;
-      if (!container) return;
-      container.style.scrollSnapType = 'none';
-      container.scrollTop = 0;
-      setActiveSlot(0);
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          if (containerRef.current) {
-            containerRef.current.style.scrollSnapType = 'y mandatory';
-          }
-        });
-      });
-    }, 180);
-
-    return () => {
-      if (ringResetTimer.current !== null) {
-        window.clearTimeout(ringResetTimer.current);
-      }
-    };
-  }, [activeSlot, hasRingClone, showEndNotice, slots.length]);
-
-  useEffect(() => {
-    return () => {
-      if (endNoticeTimer.current !== null) window.clearTimeout(endNoticeTimer.current);
-      if (ringResetTimer.current !== null) window.clearTimeout(ringResetTimer.current);
-    };
-  }, []);
-
-  // Prefetch next page when 6 items from the end + preload next 5 poster thumbnails
+  // Prefetch next page when 6 items from the end + preload next 5 poster thumbnails (never wrapping past end)
   useEffect(() => {
     if (hasMore && reels.length > 0 && activeSlot >= reels.length - 6) {
       const id = window.setTimeout(() => void loadPage(false), 0);
@@ -468,7 +727,9 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
     if (visibleReels.length === 0) return;
     const aheadCount = perfTier === 'low' ? 3 : 5;
     for (let offset = 1; offset <= aheadCount; offset++) {
-      const nextItem = visibleReels[(activeSlot + offset) % visibleReels.length];
+      const nextIdx = activeSlot + offset;
+      if (nextIdx >= visibleReels.length) break;
+      const nextItem = visibleReels[nextIdx];
       if (!nextItem) continue;
       const src = nextItem.thumbnailUrl || `https://i.ytimg.com/vi/${nextItem.youtubeId}/hqdefault.jpg`;
       const img = new Image();
@@ -476,19 +737,9 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
     }
   }, [activeSlot, perfTier, visibleReels]);
 
-  // When the final real reel ends naturally, step just 1 slot forward into the ring clone of Reel #1
-  const handleReelEnded = useCallback(
-    (slotIndex: number) => {
-      if (!hasRingClone) return;
-      if (slotIndex === visibleReels.length - 1) {
-        const nextEl = containerRef.current?.querySelector<HTMLElement>(
-          `[data-reel-index="${slotIndex + 1}"]`,
-        );
-        nextEl?.scrollIntoView({ behavior: 'smooth' });
-      }
-    },
-    [hasRingClone, visibleReels.length],
-  );
+  const handleReelEnded = useCallback(() => {
+    // Keep the focused video looping smoothly when user stays on it; never repeat older watched videos.
+  }, []);
 
   const handlePlaybackError = useCallback(
     (reel: ReelRecord, code: number) => {
@@ -688,37 +939,45 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
 
   return (
     <div ref={containerRef} className="mt-reels-stage no-scrollbar">
-      <AnimatePresence>
-        {endNoticeVisible ? (
-          <div className="mt-reels-end-pill-wrap" aria-live="polite">
-            <m.div
-              className="mt-reels-end-pill"
-              initial={{ opacity: 0, y: -18, scale: 0.95 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -14, scale: 0.96 }}
-              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            >
-              <Icon name="refresh" size={15} style={{ color: 'var(--emerald)' }} />
-              <span>You&apos;ve watched up to the end · Repeating</span>
-            </m.div>
-          </div>
-        ) : null}
-      </AnimatePresence>
-
       {slots.map((slot, slotIdx) => {
+        if (slot.kind === 'end') {
+          return (
+            <div key={slot.key} className="mt-reel-slot" data-reel-index={slotIdx}>
+              <div
+                className="mt-reel-frame"
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '14px',
+                  padding: '28px',
+                  textAlign: 'center',
+                  color: '#FFFFFF',
+                }}
+              >
+                <Icon name="reels" size={38} style={{ color: 'var(--emerald)' }} />
+                <h2 style={{ fontSize: '20px', color: '#FFFFFF' }}>You&apos;ve watched every Reel</h2>
+                <p style={{ fontSize: '14px', color: 'rgba(255,255,255,0.72)', maxWidth: '280px' }}>
+                  No videos were repeated during this scroll session ({visibleReels.length} watched).
+                </p>
+                <Button size="sm" variant="primary" onClick={handleStartFreshMix}>
+                  Shuffle fresh mix
+                </Button>
+              </div>
+            </div>
+          );
+        }
+
         const forwardWindow = perfTier === 'low' ? Math.max(3, mountWindow) : 5;
         const backWindow = perfTier === 'low' ? 1 : 2;
-        const isLastRealNearWrap = hasRingClone && activeSlot >= visibleReels.length - 1 && slotIdx === 0;
         const inWindow =
           (!isTabActive && slotIdx < prewarmDepth) ||
-          (slotIdx >= activeSlot - backWindow && slotIdx <= activeSlot + forwardWindow) ||
-          (mountWindow > 0 && isLastRealNearWrap);
+          (slotIdx >= activeSlot - backWindow && slotIdx <= activeSlot + forwardWindow);
         const isActive = isTabActive && appForeground && slotIdx === activeSlot;
         const preloadNext = !isActive && slotIdx === activePreloadSlotIdx;
         const preloadRank = isTabActive ? slotIdx - activeSlot : slotIdx + 1;
         const targetBufferFraction = preloadRank <= 1 ? 0.5 : preloadRank === 2 ? 0.32 : 0.25;
-        // Loop current reel unless it's the final real reel in a ring (so finishing advances 1 slot to ring clone)
-        const loopCurrent = !(hasRingClone && slotIdx === visibleReels.length - 1);
 
         return (
           <ReelItem
@@ -731,7 +990,7 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
             preload={preloadNext}
             targetBufferFraction={targetBufferFraction}
             muted={false}
-            loopSingle={loopCurrent}
+            loopSingle
             surfaceMode={surfaceMode}
             onEnded={handleReelEnded}
             onPreloadComplete={handlePreloadComplete}

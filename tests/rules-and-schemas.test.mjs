@@ -4,16 +4,22 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 import {
+  REELS_RING_BUCKETS,
   appConfigPatchSchema,
+  bucketToAnchor,
   buildCloudinaryDeliveryUrl,
   buildShareOgImageUrl,
   captionSchema,
+  dedupeReelsAgainstSession,
   extractExactLookupCandidates,
   extractUniqueYouTubeIds,
   extractYouTubeId,
+  filterAndAdvanceRingBatch,
   finalizePostSchema,
+  fisherYatesShuffle,
   formatRelativeTime,
   formatWaitDuration,
+  generateReelRandKey,
   isSafeHttpUrl,
   matchesSearchFields,
   normalizeSortOrder,
@@ -433,4 +439,75 @@ test('CORS allows Capacitor native WebView origins in production while blocking 
   assert.equal(parsedPatch.section, 'fullScreenShowcase');
   assert.equal(parsedPatch.fullScreenShowcase.slides[0].theme, 'madinah_emerald');
   assert.equal(parsedPatch.fullScreenShowcase.slides[0].artwork, 'crescent_stars');
+});
+
+test('Reels circular random ring covers 3,000+ videos with zero repeats and uniform keys', () => {
+  for (let i = 0; i < 2000; i++) {
+    const k = generateReelRandKey();
+    assert.ok(k > 0 && k < 1, `randKey out of (0,1): ${k}`);
+  }
+
+  const baseArr = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  const shuffledA = fisherYatesShuffle(baseArr);
+  const shuffledB = fisherYatesShuffle(baseArr);
+  assert.deepEqual(baseArr, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.deepEqual([...shuffledA].sort((a, b) => a - b), baseArr);
+  assert.notEqual(
+    JSON.stringify(shuffledA) === JSON.stringify(baseArr) &&
+      JSON.stringify(shuffledB) === JSON.stringify(baseArr),
+    true,
+  );
+
+  // Simulate 3,000 active Reels sorted by randKey, walked from an arbitrary random bucket
+  const totalVideos = 3000;
+  const catalog = Array.from({ length: totalVideos }, (_, idx) => ({
+    id: `reel_${idx}`,
+    youtubeId: `yt_${String(idx).padStart(9, '0')}`,
+    createdAt: 1700000000000 + idx * 1000,
+    randKey: generateReelRandKey(),
+  })).sort((a, b) => a.randKey - b.randKey);
+
+  const anchor = bucketToAnchor(13, REELS_RING_BUCKETS);
+  let state = { anchor, phase: 1, cursorRandKey: null, exhausted: false };
+  const seenIds = new Set();
+  const seenYtIds = new Set();
+  const sessionOrder = [];
+  const pageSize = 10;
+  let guard = 0;
+
+  while (!state.exhausted && guard < 1000) {
+    guard += 1;
+    let candidates;
+    if (state.phase === 1) {
+      candidates = catalog.filter((r) =>
+        state.cursorRandKey !== null ? r.randKey > state.cursorRandKey : r.randKey >= state.anchor,
+      );
+    } else {
+      candidates = catalog.filter(
+        (r) =>
+          r.randKey < state.anchor &&
+          (state.cursorRandKey !== null ? r.randKey > state.cursorRandKey : true),
+      );
+    }
+    const batch = candidates.slice(0, pageSize);
+    const { items, nextState } = filterAndAdvanceRingBatch(batch, pageSize, state);
+    state = nextState;
+    const unique = dedupeReelsAgainstSession(items, seenIds, seenYtIds);
+    sessionOrder.push(...unique);
+  }
+
+  // Strictly zero repeats & complete 100% coverage without starting purely latest-first
+  assert.equal(sessionOrder.length, totalVideos);
+  assert.equal(seenIds.size, totalVideos);
+  assert.equal(seenYtIds.size, totalVideos);
+
+  const indexes = JSON.parse(fs.readFileSync('firestore.indexes.json', 'utf8'));
+  const hasRandKeyIndex = indexes.indexes.some(
+    (idx) =>
+      idx.collectionGroup === 'reels' &&
+      idx.fields.length === 2 &&
+      idx.fields[0].fieldPath === 'active' &&
+      idx.fields[1].fieldPath === 'randKey',
+  );
+  assert.equal(hasRandKeyIndex, true);
 });

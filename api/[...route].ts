@@ -2,6 +2,12 @@ import crypto from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import {
   CURRENT_APP_VERSION,
+  REELS_RING_BUCKETS,
+  bucketToAnchor,
+  fisherYatesShuffle,
+  generateReelRandKey,
+  normalizeBucket,
+  pickRandomBucket,
   DEFAULT_APP_PUBLIC_CONFIG,
   MAX_IMAGE_BYTES,
   OFFICIAL_SUPERADMIN_NAME,
@@ -148,14 +154,118 @@ function invalidatePublicFeedCache() {
   publicFeedCache = null;
 }
 
-const PUBLIC_REELS_CACHE_TTL_MS = 5_000;
-let publicReelsCache: {
-  payload: { reels: Array<Record<string, unknown>>; hasMore: boolean; nextCursor: number | null };
-  expiresAt: number;
-} | null = null;
+const PUBLIC_REELS_CACHE_TTL_MS = 10_000;
+const PUBLIC_REELS_BUCKET_SLICE_SIZE = 14;
+const publicReelsBucketCache = new Map<
+  number,
+  {
+    orderedReels: Array<Record<string, unknown>>;
+    hasMore: boolean;
+    mode: 'randKey' | 'createdAt_fallback';
+    anchor: number;
+    phase: 1 | 2;
+    cursorRandKey: number | null;
+    minCreatedAt: number | null;
+    maxCreatedAt: number | null;
+    expiresAt: number;
+  }
+>();
+let reelsBoundsCache: { minCreatedAt: number; maxCreatedAt: number; expiresAt: number } | null = null;
+let lastReelsBackfillAt = 0;
+let reelsBackfillExhaustedUntil = 0;
+let reelsBackfillCursor: number | null = null;
 
 function invalidatePublicReelsCache() {
-  publicReelsCache = null;
+  publicReelsBucketCache.clear();
+  reelsBoundsCache = null;
+  reelsBackfillExhaustedUntil = 0;
+}
+
+async function stampMissingRandKeys(
+  db: ReturnType<typeof getAdminDb>,
+  docs: Array<FirebaseFirestore.QueryDocumentSnapshot>,
+): Promise<Map<string, number>> {
+  const stamped = new Map<string, number>();
+  const missing = docs.filter((d) => {
+    const rk = d.data()?.randKey;
+    return typeof rk !== 'number' || !Number.isFinite(rk);
+  });
+  if (missing.length === 0) return stamped;
+
+  for (let i = 0; i < missing.length; i += 400) {
+    const chunk = missing.slice(i, i + 400);
+    const batch = db.batch();
+    for (const d of chunk) {
+      const nextKey = generateReelRandKey();
+      stamped.set(d.id, nextKey);
+      batch.update(d.ref, { randKey: nextKey });
+    }
+    await batch.commit();
+  }
+  return stamped;
+}
+
+async function maybeBackfillLegacyReelsRandKeys(
+  db: ReturnType<typeof getAdminDb>,
+): Promise<void> {
+  const now = Date.now();
+  if (now < reelsBackfillExhaustedUntil) return;
+  if (now - lastReelsBackfillAt < 90_000) return;
+  lastReelsBackfillAt = now;
+
+  try {
+    let q = db
+      .collection('reels')
+      .where('active', '==', true)
+      .orderBy('createdAt', 'desc')
+      .limit(120);
+    if (reelsBackfillCursor !== null) {
+      q = q.startAfter(reelsBackfillCursor);
+    }
+    const snap = await q.get();
+    if (snap.empty) {
+      reelsBackfillCursor = null;
+      reelsBackfillExhaustedUntil = now + 10 * 60_000;
+      return;
+    }
+
+    const stamped = await stampMissingRandKeys(db, snap.docs);
+    const lastCreated = snap.docs[snap.docs.length - 1]?.data()?.createdAt;
+    if (snap.docs.length < 120) {
+      reelsBackfillCursor = null;
+      if (stamped.size === 0) {
+        reelsBackfillExhaustedUntil = now + 10 * 60_000;
+      }
+    } else if (typeof lastCreated === 'number') {
+      reelsBackfillCursor = lastCreated;
+    }
+  } catch {
+    // Best-effort background backfill; never disrupt public feed responses
+  }
+}
+
+async function getActiveReelsCreatedAtBounds(
+  db: ReturnType<typeof getAdminDb>,
+): Promise<{ minCreatedAt: number; maxCreatedAt: number }> {
+  const now = Date.now();
+  if (reelsBoundsCache && reelsBoundsCache.expiresAt > now) {
+    return {
+      minCreatedAt: reelsBoundsCache.minCreatedAt,
+      maxCreatedAt: reelsBoundsCache.maxCreatedAt,
+    };
+  }
+
+  const [newestSnap, oldestSnap] = await Promise.all([
+    db.collection('reels').where('active', '==', true).orderBy('createdAt', 'desc').limit(1).get(),
+    db.collection('reels').where('status', '==', 'approved').orderBy('createdAt', 'asc').limit(1).get(),
+  ]);
+
+  const maxRaw = newestSnap.docs[0]?.data()?.createdAt;
+  const minRaw = oldestSnap.docs[0]?.data()?.createdAt;
+  const maxCreatedAt = typeof maxRaw === 'number' ? maxRaw : now;
+  const minCreatedAt = typeof minRaw === 'number' ? Math.min(minRaw, maxCreatedAt) : maxCreatedAt;
+  reelsBoundsCache = { minCreatedAt, maxCreatedAt, expiresAt: now + 60_000 };
+  return { minCreatedAt, maxCreatedAt };
 }
 
 const APP_CONFIG_CACHE_TTL_MS = 2_000;
@@ -723,34 +833,173 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       return;
     }
 
-    // GET /api/reels/public (CDN-cached Page 1 active Reels)
+    // GET /api/reels/public (Bucketed random-ring Page 1 active Reels with CDN caching & legacy backfill)
     if (method === 'GET' && route === '/reels/public') {
       enforceRateLimit(clientIp, 'public_reels_ip', 120, 60_000);
       const now = Date.now();
-      if (publicReelsCache && publicReelsCache.expiresAt > now) {
+      const rawBucket = typeof req.query.bucket === 'string' ? req.query.bucket.trim() : '';
+      const hasExplicitBucket = rawBucket !== '' && Number.isFinite(Number(rawBucket));
+      const bucket = hasExplicitBucket
+        ? normalizeBucket(Number(rawBucket), REELS_RING_BUCKETS)
+        : pickRandomBucket(REELS_RING_BUCKETS);
+      const cachePolicyHeader = hasExplicitBucket
+        ? 'public, max-age=0, s-maxage=10, stale-while-revalidate=20'
+        : 'no-store';
+
+      const cachedBucket = hasExplicitBucket ? publicReelsBucketCache.get(bucket) : undefined;
+      if (cachedBucket && cachedBucket.expiresAt > now) {
+        const shuffledReels = fisherYatesShuffle(cachedBucket.orderedReels);
         sendJsonWithEtag(
           req,
           res,
-          publicReelsCache.payload,
-          'public, max-age=0, s-maxage=5, stale-while-revalidate=15',
+          {
+            reels: shuffledReels,
+            hasMore: cachedBucket.hasMore,
+            nextCursor: cachedBucket.cursorRandKey,
+            mode: cachedBucket.mode,
+            bucket,
+            anchor: cachedBucket.anchor,
+            phase: cachedBucket.phase,
+            cursorRandKey: cachedBucket.cursorRandKey,
+            minCreatedAt: cachedBucket.minCreatedAt,
+            maxCreatedAt: cachedBucket.maxCreatedAt,
+          },
+          cachePolicyHeader,
         );
         return;
       }
 
       const db = getAdminDb();
-      const snap = await db
-        .collection('reels')
-        .where('active', '==', true)
-        .orderBy('createdAt', 'desc')
-        .limit(11)
-        .get();
-      const hasMore = snap.docs.length > 10;
-      const sliced = snap.docs.slice(0, 10);
+      const anchor = bucketToAnchor(bucket, REELS_RING_BUCKETS);
+      let mode: 'randKey' | 'createdAt_fallback' = 'randKey';
+      let orderedDocs: Array<FirebaseFirestore.QueryDocumentSnapshot> = [];
+      let stampedNow = new Map<string, number>();
+      let phase: 1 | 2 = 1;
+      let cursorRandKey: number | null = null;
+      let hasMore = false;
+      let minCreatedAt: number | null = null;
+      let maxCreatedAt: number | null = null;
+
+      try {
+        const fetchLimit = PUBLIC_REELS_BUCKET_SLICE_SIZE + 1;
+        const snap1 = await db
+          .collection('reels')
+          .where('active', '==', true)
+          .orderBy('randKey', 'asc')
+          .startAt(anchor)
+          .limit(fetchLimit)
+          .get();
+
+        let snap2Docs: Array<FirebaseFirestore.QueryDocumentSnapshot> = [];
+        if (snap1.docs.length < fetchLimit && anchor > 0) {
+          const snap2 = await db
+            .collection('reels')
+            .where('active', '==', true)
+            .orderBy('randKey', 'asc')
+            .endBefore(anchor)
+            .limit(fetchLimit - snap1.docs.length)
+            .get();
+          snap2Docs = snap2.docs;
+        }
+
+        const combined = [...snap1.docs, ...snap2Docs];
+        // Guard against cold start / partially backfilled libraries where legacy docs lack randKey
+        if (combined.length < PUBLIC_REELS_BUCKET_SLICE_SIZE) {
+          const unkeyedProbe = await db
+            .collection('reels')
+            .where('active', '==', true)
+            .orderBy('createdAt', 'desc')
+            .limit(30)
+            .get();
+          const hasUnkeyed = unkeyedProbe.docs.some((d) => typeof d.data()?.randKey !== 'number');
+          if (hasUnkeyed) {
+            throw new Error('LEGACY_REELS_UNKEYED_FALLBACK');
+          }
+        }
+
+        const seenIds = new Set<string>();
+        const seenYt = new Set<string>();
+        const dedupedCombined = combined.filter((d) => {
+          const yt = typeof d.data()?.youtubeId === 'string' ? String(d.data().youtubeId) : '';
+          if (seenIds.has(d.id) || (yt && seenYt.has(yt))) return false;
+          seenIds.add(d.id);
+          if (yt) seenYt.add(yt);
+          return true;
+        });
+
+        hasMore = dedupedCombined.length > PUBLIC_REELS_BUCKET_SLICE_SIZE;
+        orderedDocs = dedupedCombined.slice(0, PUBLIC_REELS_BUCKET_SLICE_SIZE);
+
+        if (snap2Docs.length > 0 || (snap1.docs.length <= PUBLIC_REELS_BUCKET_SLICE_SIZE && anchor <= 0)) {
+          phase = 2;
+        } else if (snap1.docs.length <= PUBLIC_REELS_BUCKET_SLICE_SIZE) {
+          phase = 2;
+        } else {
+          phase = 1;
+        }
+        const lastDocData = orderedDocs[orderedDocs.length - 1]?.data();
+        cursorRandKey = typeof lastDocData?.randKey === 'number' ? lastDocData.randKey : null;
+        void maybeBackfillLegacyReelsRandKeys(db);
+      } catch {
+        // Fallback when composite index (active, randKey) isn't built yet or legacy docs need randKey
+        mode = 'createdAt_fallback';
+        const bounds = await getActiveReelsCreatedAtBounds(db);
+        minCreatedAt = bounds.minCreatedAt;
+        maxCreatedAt = bounds.maxCreatedAt;
+        const span = Math.max(0, maxCreatedAt - minCreatedAt);
+
+        const slicePromises: Array<Promise<FirebaseFirestore.QuerySnapshot>> = [];
+        if (span > 60_000) {
+          const offsets = [0, 11, 21];
+          for (const off of offsets) {
+            const frac = ((bucket + off) % REELS_RING_BUCKETS) / REELS_RING_BUCKETS;
+            const probeTs = Math.floor(maxCreatedAt - frac * span) + 1;
+            slicePromises.push(
+              db
+                .collection('reels')
+                .where('active', '==', true)
+                .orderBy('createdAt', 'desc')
+                .startAfter(probeTs)
+                .limit(15)
+                .get(),
+            );
+          }
+        } else {
+          slicePromises.push(
+            db
+              .collection('reels')
+              .where('active', '==', true)
+              .orderBy('createdAt', 'desc')
+              .limit(45)
+              .get(),
+          );
+        }
+
+        const snaps = await Promise.all(slicePromises);
+        const pool: Array<FirebaseFirestore.QueryDocumentSnapshot> = [];
+        const seenIds = new Set<string>();
+        const seenYt = new Set<string>();
+        for (const s of snaps) {
+          for (const d of s.docs) {
+            const yt = typeof d.data()?.youtubeId === 'string' ? String(d.data().youtubeId) : '';
+            if (seenIds.has(d.id) || (yt && seenYt.has(yt))) continue;
+            seenIds.add(d.id);
+            if (yt) seenYt.add(yt);
+            pool.push(d);
+          }
+        }
+        stampedNow = await stampMissingRandKeys(db, pool).catch(() => new Map<string, number>());
+        void maybeBackfillLegacyReelsRandKeys(db);
+
+        const shuffledPool = fisherYatesShuffle(pool);
+        hasMore = shuffledPool.length > PUBLIC_REELS_BUCKET_SLICE_SIZE || span > 60_000;
+        orderedDocs = shuffledPool.slice(0, PUBLIC_REELS_BUCKET_SLICE_SIZE);
+      }
 
       // Enrich MuslimTube uploader name & staff role so old reels never display YouTube creator names
       const subUids = Array.from(
         new Set(
-          sliced
+          orderedDocs
             .map((d) => String(d.data()?.submittedBy || d.data()?.createdBy || ''))
             .filter(Boolean),
         ),
@@ -775,7 +1024,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         }
       }
 
-      const reels: Array<Record<string, unknown>> = sliced.map((d) => {
+      const orderedReels: Array<Record<string, unknown>> = orderedDocs.map((d) => {
         const raw = d.data() as Record<string, unknown>;
         const subUid = String(raw.submittedBy || raw.createdBy || '');
         const meta = userMap.get(subUid);
@@ -791,23 +1040,49 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         const candidateName =
           meta?.name?.trim() || (storedName && storedName !== ytChannel ? storedName : '');
         const submittedByName = resolvePublicAuthorName(effectiveRole, candidateName || undefined);
+        const resolvedRandKey =
+          typeof raw.randKey === 'number' ? raw.randKey : stampedNow.get(d.id);
         return {
           id: d.id,
           ...raw,
+          ...(typeof resolvedRandKey === 'number' ? { randKey: resolvedRandKey } : {}),
           submittedByName,
           submittedByRole: effectiveRole,
         };
       });
-      const last = reels[reels.length - 1];
-      const nextCursor = typeof last?.createdAt === 'number' ? last.createdAt : null;
-      const payload = { reels, hasMore, nextCursor };
-      publicReelsCache = { payload, expiresAt: now + PUBLIC_REELS_CACHE_TTL_MS };
-      sendJsonWithEtag(
-        req,
-        res,
-        payload,
-        'public, max-age=0, s-maxage=5, stale-while-revalidate=15',
-      );
+
+      if (hasExplicitBucket) {
+        if (publicReelsBucketCache.size >= REELS_RING_BUCKETS) {
+          const oldestKey = publicReelsBucketCache.keys().next().value;
+          if (typeof oldestKey === 'number') publicReelsBucketCache.delete(oldestKey);
+        }
+        publicReelsBucketCache.set(bucket, {
+          orderedReels,
+          hasMore,
+          mode,
+          anchor,
+          phase,
+          cursorRandKey,
+          minCreatedAt,
+          maxCreatedAt,
+          expiresAt: now + PUBLIC_REELS_CACHE_TTL_MS,
+        });
+      }
+
+      const reels = fisherYatesShuffle(orderedReels);
+      const payload = {
+        reels,
+        hasMore,
+        nextCursor: cursorRandKey,
+        mode,
+        bucket,
+        anchor,
+        phase,
+        cursorRandKey,
+        minCreatedAt,
+        maxCreatedAt,
+      };
+      sendJsonWithEtag(req, res, payload, cachePolicyHeader);
       return;
     }
 
@@ -1821,6 +2096,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
             active: isStaff,
             status: isStaff ? 'approved' : 'pending',
             caption,
+            randKey: generateReelRandKey(),
             createdAt: itemCreatedAt,
             createdBy: auth.uid,
             submittedBy: auth.uid,
@@ -1892,6 +2168,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
           active: true,
           status: 'approved',
           caption: '',
+          randKey: generateReelRandKey(),
           createdAt: itemCreatedAt,
           createdBy: auth.uid,
           submittedBy: auth.uid,
@@ -1936,6 +2213,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
             approvedAt: now,
             approvedBy: auth.uid,
             rejectReason: null,
+            ...(typeof snap.data()?.randKey !== 'number' ? { randKey: generateReelRandKey() } : {}),
           });
         } else if (body.action === 'rejected') {
           batch.update(snap.ref, {
@@ -1946,7 +2224,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
             approvedBy: auth.uid,
           });
         } else if (body.action === 'activate') {
-          batch.update(snap.ref, { active: true, status: 'approved' });
+          batch.update(snap.ref, {
+            active: true,
+            status: 'approved',
+            ...(typeof snap.data()?.randKey !== 'number' ? { randKey: generateReelRandKey() } : {}),
+          });
         } else if (body.action === 'deactivate') {
           batch.update(snap.ref, { active: false });
         }
@@ -1997,6 +2279,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
           approvedAt: now,
           approvedBy: auth.uid,
           rejectReason: null,
+          ...(typeof snap.data()?.randKey !== 'number' ? { randKey: generateReelRandKey() } : {}),
         });
       } else {
         await ref.update({
@@ -2035,6 +2318,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       await ref.update({
         active: body.active,
         ...(body.active ? { status: 'approved' } : {}),
+        ...(body.active && typeof snap.data()?.randKey !== 'number'
+          ? { randKey: generateReelRandKey() }
+          : {}),
       });
 
       invalidateOverviewCache();

@@ -257,6 +257,7 @@ export interface ReelRecord {
   approvedAt?: number;
   approvedBy?: string;
   rejectReason?: string;
+  randKey?: number;
   createdAt: number;
   createdBy: string;
 }
