@@ -34,60 +34,60 @@ interface SlideSpec {
   badge: string;
   title: string;
   subtitle: string;
-  highlights: Array<{ icon: 'home' | 'reels' | 'plus' | 'heart' | 'settings'; label: string }>;
+  highlights: Array<{ icon: 'home' | 'reels' | 'plus' | 'heart' | 'shield'; label: string }>;
   accentBg: string;
   accentColor: string;
 }
 
 const SLIDES: SlideSpec[] = [
   {
-    id: 'sanctuary',
-    badge: 'Welcome to MuslimTube',
-    title: 'A calm space built for beneficial focus',
+    id: 'motto',
+    badge: 'Our Motto',
+    title: 'Guard your focus for what truly matters',
     subtitle:
-      'Every post and short video is curated and reviewed so you can scroll with peace of mind—free from clickbait, clutter, and noisy feeds.',
+      'Mainstream feeds are built to pull attention toward endless distractions, music, and idle noise. MuslimTube exists to filter all of that out and keep your screen dedicated solely to Islamic benefit.',
     highlights: [
-      { icon: 'home', label: 'Verified community reflections, photos & reminders' },
-      { icon: 'heart', label: 'Daily streak tracker to build a steady habit' },
+      { icon: 'shield', label: '100% focused on Qur’an, reminders, and beneficial knowledge' },
+      { icon: 'heart', label: 'A calm refuge free from immodesty, clickbait, and clutter' },
     ],
     accentBg: 'linear-gradient(145deg, #064e3b 0%, #0d9468 100%)',
     accentColor: '#a7f3d0',
   },
   {
-    id: 'reels',
-    badge: 'Effortless Reels',
-    title: 'Instant playback with zero weekly repeats',
+    id: 'pure-feed',
+    badge: 'Faith & Focus',
+    title: 'Replace mindless scrolling with peace of heart',
     subtitle:
-      'Swipe smoothly through inspirational Reels in 480p-first quality that upgrades cleanly to HD—and every Reel you watch stays hidden for 7 days so nothing loops back.',
+      'Spend your spare minutes with short reminders, uplifting reflections, and authentic Islamic clips—so every pause opens a door to remembrance rather than regret.',
     highlights: [
-      { icon: 'reels', label: 'Predictive background preloading for lag-free swipes' },
-      { icon: 'heart', label: 'Save favorite Reels directly to your profile library' },
+      { icon: 'reels', label: 'Curated Islamic Reels without distractions between clips' },
+      { icon: 'home', label: 'Reviewed community posts that nourish faith daily' },
     ],
-    accentBg: 'linear-gradient(145deg, #0b2538 0%, #0d6e66 100%)',
+    accentBg: 'linear-gradient(145deg, #0b2e26 0%, #0d6e57 100%)',
     accentColor: '#99f6e4',
   },
   {
     id: 'contribute',
     badge: 'Share Goodness',
-    title: 'Publish posts, photos & curated Reels',
+    title: 'Contribute reminders, photos & Islamic Reels',
     subtitle:
-      'Tap the center + button anytime to contribute uplifting content. Sharing beneficial reminders and curated Shorts helps the entire community and keeps your daily streak alive.',
+      'Tap the center + button whenever you want to benefit others. Every Text note, reflection Photo, or Islamic YouTube Short you submit helps replace worldly noise with lasting Kheir.',
     highlights: [
-      { icon: 'plus', label: 'Text notes, photo reflections & YouTube Shorts links' },
-      { icon: 'heart', label: 'Reviewed submissions keep the community pure & rewarding' },
+      { icon: 'plus', label: 'Share short Islamic reminders, clean photos, or YouTube Shorts' },
+      { icon: 'heart', label: 'Inspire fellow Muslims and build a consistent daily streak' },
     ],
     accentBg: 'linear-gradient(145deg, #0b3a29 0%, #15803d 100%)',
     accentColor: '#fde68a',
   },
   {
-    id: 'customize',
-    badge: 'Tailored to You',
-    title: 'Minimalist icons, Liquid Glass & Profile themes',
+    id: 'trust',
+    badge: 'Our Shared Trust',
+    title: 'Keep this sanctuary pure as Sadaqah Jariyah',
     subtitle:
-      'Make MuslimTube feel unmistakably yours: switch home-screen app icons, choose Liquid Glass or battery-friendly Solid bars, and switch between Studio Clean & Neumorph profile styles.',
+      'All submissions are reviewed before going live so nothing distracting slips through. Share only modest, authentic, respectful Islamic content—a small reminder today can become ongoing reward.',
     highlights: [
-      { icon: 'settings', label: 'Classic, Kinetic M, Obsidian, Warm Ivory & Sage Paper icons' },
-      { icon: 'settings', label: 'Studio Clean & Neumorph hardware-inspired profile surfaces' },
+      { icon: 'shield', label: 'Please submit only Islamic and respectful content' },
+      { icon: 'heart', label: 'Every beneficial view or reflection shared is lasting good' },
     ],
     accentBg: 'linear-gradient(145deg, #091815 0%, #0e5a42 100%)',
     accentColor: '#fef08a',
