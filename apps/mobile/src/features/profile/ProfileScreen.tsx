@@ -45,14 +45,9 @@ import { getFirebaseDb } from '@/lib/firebase';
 import { haptics } from '@/lib/haptics';
 import { BottomSheet, useDialog } from '@/overlays';
 import {
-  PROFILE_SECTION_META,
   PROFILE_THEME_OPTIONS,
-  moveProfileSection,
-  resetProfileCustomization,
   setProfileTheme,
-  toggleProfileSection,
   useProfileCustomization,
-  type ProfileSectionId,
 } from './profilePrefs';
 import { SettingsSheet } from './SettingsSheet';
 import './profile.css';
@@ -154,7 +149,6 @@ export default function ProfileScreen() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const customPrefs = useProfileCustomization();
-  const hiddenSections = useMemo(() => new Set(customPrefs.hiddenSections), [customPrefs.hiddenSections]);
   const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
   const [viewerPost, setViewerPost] = useState<PostRecord | null>(null);
   const [commentsPost, setCommentsPost] = useState<PostRecord | null>(null);
@@ -436,17 +430,14 @@ export default function ProfileScreen() {
   const todayMonIndex = (new Date().getDay() + 6) % 7;
   const weekInitials = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
-  const renderSection = (sectionId: ProfileSectionId) => {
-    if (hiddenSections.has(sectionId)) return null;
-    const sectionOrderStyle = { order: customPrefs.sectionOrder.indexOf(sectionId) };
-
-    if (sectionId === 'identity') {
-      return (
-        <section
-          key="identity"
-          className="mt-card mt-profile-identity-card"
-          style={{ gap: '12px', ...sectionOrderStyle }}
-        >
+  return (
+    <div
+      ref={rootRef}
+      className="mt-page-content mt-page-content--safe-top mt-profile-root"
+      data-profile-theme={customPrefs.theme}
+    >
+      {/* Identity Banner */}
+      <section className="mt-card mt-profile-identity-card" style={{ gap: '12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '13px', minWidth: 0 }}>
               <Avatar src={profile?.photoURL ?? user?.photoURL} name={profile?.name ?? user?.displayName} size={56} />
@@ -529,12 +520,9 @@ export default function ProfileScreen() {
             </Button>
           </div>
         </section>
-      );
-    }
 
-    if (sectionId === 'streak') {
-      return (
-        <section key="streak" className="mt-card" style={{ gap: '10px', ...sectionOrderStyle }}>
+      {/* Daily Streak Tracker */}
+      <section className="mt-card" style={{ gap: '10px' }}>
           <div
             aria-label={`${streak.current} day streak, best ${streak.longest}`}
             style={{
@@ -617,17 +605,12 @@ export default function ProfileScreen() {
             </div>
           </div>
         </section>
-      );
-    }
 
-    if (sectionId === 'shortcuts') {
-      return (
-        <section
-          key="shortcuts"
-          className="mt-profile-shortcuts-grid"
-          style={sectionOrderStyle}
-          aria-label="Quick shortcuts"
-        >
+      {/* Quick Action Shortcuts */}
+      <section
+        className="mt-profile-shortcuts-grid"
+        aria-label="Quick shortcuts"
+      >
           <button
             type="button"
             className="mt-profile-shortcut-btn"
@@ -666,32 +649,15 @@ export default function ProfileScreen() {
             <span>Settings</span>
           </button>
         </section>
-      );
-    }
 
-    return null;
-  };
-
-  return (
-    <div
-      ref={rootRef}
-      className="mt-page-content mt-page-content--safe-top mt-profile-root"
-      data-profile-theme={customPrefs.theme}
-    >
-      {customPrefs.sectionOrder.map((secId) =>
-        secId === 'contributions' ? null : renderSection(secId),
-      )}
-
-      {/* My Contributions (rendered in customPrefs order slot cleanly) */}
-      {!hiddenSections.has('contributions') ? (
-        <section
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '14px',
-            order: customPrefs.sectionOrder.indexOf('contributions'),
-          }}
-        >
+      {/* My Contributions */}
+      <section
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '14px',
+        }}
+      >
           <div
             className="mt-profile-tablist"
             style={{
@@ -1273,181 +1239,61 @@ export default function ProfileScreen() {
           </div>
         )}
         </section>
-      ) : null}
 
-      {/* Profile Style & Layout Customizer */}
+      {/* Profile Theme Switcher */}
       <BottomSheet open={customizeOpen} onClose={() => setCustomizeOpen(false)} title="Customize profile">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--ink)' }}>
-              Button &amp; card style
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-              {PROFILE_THEME_OPTIONS.map((opt) => {
-                const active = customPrefs.theme === opt.id;
-                const swatch =
-                  opt.id === 'toy'
-                    ? 'linear-gradient(135deg, #d1fae5 0%, #93c5fd 55%, #fde047 100%)'
-                    : opt.id === 'liquid'
-                      ? 'linear-gradient(135deg, #f3f7f5 0%, #dce4e0 100%)'
-                      : opt.id === 'royal'
-                        ? 'linear-gradient(135deg, #071913 0%, #eab308 100%)'
-                        : 'linear-gradient(135deg, #ffffff 0%, #d1fae5 100%)';
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      haptics.light();
-                      setProfileTheme(opt.id);
-                    }}
-                    style={{
-                      textAlign: 'start',
-                      padding: '10px 12px',
-                      borderRadius: opt.id === 'toy' ? '15px' : '12px',
-                      borderTopWidth: active ? '2px' : '1px',
-                      borderRightWidth: active ? '2px' : '1px',
-                      borderLeftWidth: active ? '2px' : '1px',
-                      borderBottomWidth: opt.id === 'toy' ? '4px' : active ? '2px' : '1px',
-                      borderStyle: 'solid',
-                      borderColor: active ? 'var(--emerald)' : 'var(--stroke)',
-                      background: active ? 'var(--mint)' : 'var(--surface-tint)',
-                      color: active ? 'var(--emerald-deep)' : 'var(--ink)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '5px',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
-                      <span style={{ fontSize: '13.5px', fontWeight: 800 }}>{opt.label}</span>
-                      <span
-                        aria-hidden="true"
-                        style={{
-                          width: '16px',
-                          height: '16px',
-                          borderRadius: '999px',
-                          background: swatch,
-                          border: '1px solid rgba(16, 25, 21, 0.16)',
-                          flexShrink: 0,
-                        }}
-                      />
-                    </div>
-                    <div style={{ fontSize: '11.5px', opacity: 0.78 }}>{opt.tagline}</div>
-                  </button>
-                );
-              })}
-            </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--ink)' }}>
+            Profile appearance
           </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--ink)' }}>
-              Sections order &amp; visibility
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              {customPrefs.sectionOrder.map((secId, idx) => {
-                const meta = PROFILE_SECTION_META[secId];
-                const isHidden = hiddenSections.has(secId);
-                return (
-                  <div
-                    key={secId}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '8px',
-                      padding: '8px 10px',
-                      borderRadius: '12px',
-                      background: 'var(--surface-tint)',
-                      border: '1px solid var(--stroke)',
-                    }}
-                  >
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ink)' }}>
-                        {meta.label}
-                      </div>
-                      <div style={{ fontSize: '11px', color: 'var(--text-dim)' }}>
-                        {meta.description}
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-                      <button
-                        type="button"
-                        aria-label={`Move ${meta.label} up`}
-                        disabled={idx === 0}
-                        onClick={() => {
-                          haptics.light();
-                          moveProfileSection(secId, -1);
-                        }}
-                        style={{
-                          width: '30px',
-                          height: '30px',
-                          borderRadius: '8px',
-                          background: 'var(--surface)',
-                          border: '1px solid var(--stroke)',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                        }}
-                      >
-                        ▲
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Move ${meta.label} down`}
-                        disabled={idx === customPrefs.sectionOrder.length - 1}
-                        onClick={() => {
-                          haptics.light();
-                          moveProfileSection(secId, 1);
-                        }}
-                        style={{
-                          width: '30px',
-                          height: '30px',
-                          borderRadius: '8px',
-                          background: 'var(--surface)',
-                          border: '1px solid var(--stroke)',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                        }}
-                      >
-                        ▼
-                      </button>
-                      {!meta.required ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            haptics.light();
-                            toggleProfileSection(secId);
-                          }}
-                          style={{
-                            minHeight: '30px',
-                            paddingInline: '8px',
-                            borderRadius: '8px',
-                            background: isHidden ? 'var(--surface)' : 'var(--emerald-soft)',
-                            color: isHidden ? 'var(--text-dim)' : 'var(--emerald-deep)',
-                            border: '1px solid var(--stroke)',
-                            fontSize: '11.5px',
-                            fontWeight: 700,
-                          }}
-                        >
-                          {isHidden ? 'Show' : 'Shown'}
-                        </button>
-                      ) : null}
-                    </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            {PROFILE_THEME_OPTIONS.map((opt) => {
+              const active = customPrefs.theme === opt.id;
+              const swatch =
+                opt.id === 'liquid'
+                  ? 'linear-gradient(145deg, #f3f7f5 0%, #d5dfda 100%)'
+                  : 'linear-gradient(145deg, #ffffff 0%, #dcf2e6 100%)';
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    haptics.light();
+                    setProfileTheme(opt.id);
+                  }}
+                  style={{
+                    textAlign: 'start',
+                    padding: '13px 14px',
+                    borderRadius: '14px',
+                    borderWidth: active ? '2px' : '1px',
+                    borderStyle: 'solid',
+                    borderColor: active ? 'var(--emerald)' : 'var(--stroke)',
+                    background: active ? 'var(--mint)' : 'var(--surface-tint)',
+                    color: active ? 'var(--emerald-deep)' : 'var(--ink)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '6px',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                    <span style={{ fontSize: '14px', fontWeight: 800 }}>{opt.label}</span>
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        width: '18px',
+                        height: '18px',
+                        borderRadius: '999px',
+                        background: swatch,
+                        border: '1px solid rgba(16, 25, 21, 0.16)',
+                        flexShrink: 0,
+                      }}
+                    />
                   </div>
-                );
-              })}
-            </div>
+                  <div style={{ fontSize: '12px', opacity: 0.78 }}>{opt.tagline}</div>
+                </button>
+              );
+            })}
           </div>
-
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              haptics.light();
-              resetProfileCustomization();
-            }}
-          >
-            Reset Profile layout
-          </Button>
         </div>
       </BottomSheet>
 

@@ -82,12 +82,12 @@ const SLIDES: SlideSpec[] = [
   {
     id: 'customize',
     badge: 'Tailored to You',
-    title: 'Custom icons, Liquid Glass & Profile themes',
+    title: 'Minimalist icons, Liquid Glass & Profile themes',
     subtitle:
-      'Make MuslimTube feel unmistakably yours: switch home-screen app icons, choose Liquid Glass or battery-friendly Solid bars, and restyle your Profile anytime.',
+      'Make MuslimTube feel unmistakably yours: switch home-screen app icons, choose Liquid Glass or battery-friendly Solid bars, and switch between Studio Clean & Neumorph profile styles.',
     highlights: [
-      { icon: 'settings', label: 'Kinetic M, Obsidian Gold & Royal Crest app icons' },
-      { icon: 'settings', label: 'Studio Clean, Toy Blocks, Neumorph & Midnight Ink profiles' },
+      { icon: 'settings', label: 'Classic, Kinetic M, Obsidian, Warm Ivory & Sage Paper icons' },
+      { icon: 'settings', label: 'Studio Clean & Neumorph hardware-inspired profile surfaces' },
     ],
     accentBg: 'linear-gradient(145deg, #091815 0%, #0e5a42 100%)',
     accentColor: '#fef08a',
