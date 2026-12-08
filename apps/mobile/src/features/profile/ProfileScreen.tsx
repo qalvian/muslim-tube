@@ -1291,8 +1291,10 @@ export default function ProfileScreen() {
                       textAlign: 'start',
                       padding: '10px 12px',
                       borderRadius: opt.id === 'toy' ? '15px' : '12px',
-                      border: active ? '2px solid var(--emerald)' : '1px solid var(--stroke)',
-                      borderBottomWidth: opt.id === 'toy' ? '4px' : undefined,
+                      borderWidth: active ? '2px' : '1px',
+                      borderBottomWidth: opt.id === 'toy' ? '4px' : active ? '2px' : '1px',
+                      borderStyle: 'solid',
+                      borderColor: active ? 'var(--emerald)' : 'var(--stroke)',
                       background: active ? 'var(--mint)' : 'var(--surface-tint)',
                       color: active ? 'var(--emerald-deep)' : 'var(--ink)',
                     }}

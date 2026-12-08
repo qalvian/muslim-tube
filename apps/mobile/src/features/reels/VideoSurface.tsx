@@ -47,6 +47,16 @@ function claimExclusivePlayback(ownerId: number): void {
   });
 }
 
+function isPlayerAttached(player: YTPlayerInstance | null | undefined): player is YTPlayerInstance {
+  if (!player) return false;
+  try {
+    const iframe = player.getIframe?.();
+    return Boolean(iframe && iframe.isConnected);
+  } catch {
+    return false;
+  }
+}
+
 function mapYtState(data: number): VideoPlaybackState {
   switch (data) {
     case 1:
@@ -149,7 +159,7 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
       clearPreloadMonitor();
       preloadingBufferRef.current = false;
       preloadedIdRef.current = vidId;
-      if (!activeRef.current) {
+      if (!activeRef.current && isPlayerAttached(player)) {
         try {
           player.mute();
           player.pauseVideo();
@@ -173,7 +183,7 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
       return;
     }
     const player = ytPlayerRef.current;
-    if (player && readyRef.current) {
+    if (readyRef.current && isPlayerAttached(player)) {
       try {
         player.mute();
         player.pauseVideo();
@@ -197,7 +207,14 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
 
   const startSilentPreload = useCallback(
     (player: YTPlayerInstance, vidId: string) => {
-      if (activeRef.current || !preloadRef.current || loadedIdRef.current !== vidId) return;
+      if (
+        activeRef.current ||
+        !preloadRef.current ||
+        loadedIdRef.current !== vidId ||
+        !isPlayerAttached(player)
+      ) {
+        return;
+      }
       if (preloadedIdRef.current === vidId) {
         onPreloadCompleteRef.current?.(vidId);
         return;
@@ -222,7 +239,12 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
       }
 
       preloadMonitorRef.current = window.setInterval(() => {
-        if (activeRef.current || !preloadRef.current || loadedIdRef.current !== vidId) {
+        if (
+          activeRef.current ||
+          !preloadRef.current ||
+          loadedIdRef.current !== vidId ||
+          !isPlayerAttached(player)
+        ) {
           clearPreloadMonitor();
           preloadingBufferRef.current = false;
           return;
@@ -260,7 +282,7 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
       const targetQuality = getUpgradeQualityHint();
       if (!targetQuality) return;
       hdUpgradeTimerRef.current = window.setTimeout(() => {
-        if (!activeRef.current || !readyRef.current) return;
+        if (!activeRef.current || !readyRef.current || !isPlayerAttached(player)) return;
         try {
           player.setPlaybackQuality?.(targetQuality);
         } catch {
@@ -275,28 +297,28 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
     play() {
       if (mode === 'hosted-fallback') {
         sendHostedCommand({ type: 'play' });
-      } else if (ytPlayerRef.current && readyRef.current) {
+      } else if (readyRef.current && isPlayerAttached(ytPlayerRef.current)) {
         ytPlayerRef.current.playVideo();
       }
     },
     pause() {
       if (mode === 'hosted-fallback') {
         sendHostedCommand({ type: 'pause' });
-      } else if (ytPlayerRef.current && readyRef.current) {
+      } else if (readyRef.current && isPlayerAttached(ytPlayerRef.current)) {
         ytPlayerRef.current.pauseVideo();
       }
     },
     mute() {
       if (mode === 'hosted-fallback') {
         sendHostedCommand({ type: 'mute' });
-      } else if (ytPlayerRef.current && readyRef.current) {
+      } else if (readyRef.current && isPlayerAttached(ytPlayerRef.current)) {
         ytPlayerRef.current.mute();
       }
     },
     unmute() {
       if (mode === 'hosted-fallback') {
         sendHostedCommand({ type: 'unmute' });
-      } else if (ytPlayerRef.current && readyRef.current) {
+      } else if (readyRef.current && isPlayerAttached(ytPlayerRef.current)) {
         ytPlayerRef.current.unMute();
       }
     },
@@ -304,7 +326,7 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
       loadedIdRef.current = id;
       if (mode === 'hosted-fallback') {
         sendHostedCommand({ type: 'load', videoId: id, autoplay });
-      } else if (ytPlayerRef.current && readyRef.current) {
+      } else if (readyRef.current && isPlayerAttached(ytPlayerRef.current)) {
         if (autoplay) {
           ytPlayerRef.current.loadVideoById({
             videoId: id,
@@ -362,7 +384,7 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
           },
           events: {
             onReady: ({ target }) => {
-              if (cancelled) return;
+              if (cancelled || !isPlayerAttached(target)) return;
               readyRef.current = true;
               try {
                 const iframe = target.getIframe();
@@ -401,7 +423,7 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
               onReady?.();
             },
             onStateChange: ({ target, data }) => {
-              if (cancelled) return;
+              if (cancelled || !isPlayerAttached(target)) return;
 
               // Silent background preloader: stay muted and pause gently as soon as target fraction (25-50%) buffers
               if (!activeRef.current && preloadingBufferRef.current) {
@@ -535,7 +557,7 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
     if (!readyRef.current) return;
     if (mode === 'hosted-fallback') {
       sendHostedCommand({ type: 'load', videoId: youtubeId, autoplay: active });
-    } else if (ytPlayerRef.current) {
+    } else if (isPlayerAttached(ytPlayerRef.current)) {
       try {
         ytPlayerRef.current.setPlaybackQuality?.(getInitialQualityHint());
       } catch {
@@ -593,7 +615,7 @@ export const VideoSurface = forwardRef<VideoSurfaceHandle, VideoSurfaceProps>(fu
     }
 
     const player = ytPlayerRef.current;
-    if (!player) return;
+    if (!isPlayerAttached(player)) return;
 
     if (active) {
       claimExclusivePlayback(instanceIdRef.current!);
