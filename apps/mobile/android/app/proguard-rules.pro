@@ -15,3 +15,4 @@
 -keep class androidx.credentials.** { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }
 -dontwarn com.facebook.**
+-dontwarn com.google.firebase.ktx.Firebase

@@ -3,6 +3,7 @@ import { getFirebaseApp } from './firebase';
 import { trackCost } from './perfCostTracker';
 
 let dbPromise: Promise<Database> | null = null;
+let loadedRtdb: Database | null = null;
 const LIKE_CACHE_TTL_MS = 20_000;
 const postLikeCache = new Map<string, { liked: boolean; count: number; at: number }>();
 
@@ -12,9 +13,24 @@ const postLikeCache = new Map<string, { liked: boolean; count: number; at: numbe
  */
 async function getLazyRtdb(): Promise<Database> {
   if (!dbPromise) {
-    dbPromise = import('firebase/database').then(({ getDatabase }) => getDatabase(getFirebaseApp()));
+    dbPromise = import('firebase/database').then(({ getDatabase }) => {
+      loadedRtdb = getDatabase(getFirebaseApp());
+      return loadedRtdb;
+    });
   }
   return dbPromise;
+}
+
+export function suspendRtdbInBackground(): void {
+  if (!loadedRtdb) return;
+  const db = loadedRtdb;
+  void import('firebase/database').then(({ goOffline }) => goOffline(db)).catch(() => {});
+}
+
+export function resumeRtdbInForeground(): void {
+  if (!loadedRtdb) return;
+  const db = loadedRtdb;
+  void import('firebase/database').then(({ goOnline }) => goOnline(db)).catch(() => {});
 }
 
 export interface LikeState {

@@ -41,7 +41,8 @@ service cloud.firestore {
     //
     // Server-only collections (all client reads & writes denied):
     //   adminInvites, userLimits, reports, reelErrors, adminHistory,
-    //   auditLog, staffSecrets, contactMessages, rateLimits, securityLimits
+    //   auditLog, staffSecrets, contactMessages, rateLimits, securityLimits,
+    //   fcmTokens
     //
     // ===============================================================
 
@@ -199,6 +200,10 @@ service cloud.firestore {
     }
 
     match /securityLimits/{id} {
+      allow read, write: if false;
+    }
+
+    match /fcmTokens/{tokenId} {
       allow read, write: if false;
     }
   }

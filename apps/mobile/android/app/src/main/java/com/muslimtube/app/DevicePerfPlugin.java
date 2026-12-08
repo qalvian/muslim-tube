@@ -23,6 +23,12 @@ public class DevicePerfPlugin extends Plugin {
 
         boolean isLowRam = am != null && am.isLowRamDevice();
         int memoryClassMb = am != null ? am.getMemoryClass() : 256;
+        long totalMemMb = 0;
+        if (am != null) {
+            ActivityManager.MemoryInfo memInfo = new ActivityManager.MemoryInfo();
+            am.getMemoryInfo(memInfo);
+            totalMemMb = memInfo.totalMem / (1024L * 1024L);
+        }
         boolean powerSave = pm != null && pm.isPowerSaveMode();
         String webViewVersion = "";
 
@@ -36,7 +42,9 @@ public class DevicePerfPlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("isLowRamDevice", isLowRam);
         ret.put("memoryClassMb", memoryClassMb);
+        ret.put("totalMemMb", totalMemMb);
         ret.put("sdkInt", Build.VERSION.SDK_INT);
+        ret.put("androidRelease", Build.VERSION.RELEASE != null ? Build.VERSION.RELEASE : "");
         ret.put("powerSaveMode", powerSave);
         ret.put("webViewVersion", webViewVersion);
         call.resolve(ret);

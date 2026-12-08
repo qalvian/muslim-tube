@@ -21,6 +21,8 @@ import {
   formatWaitDuration,
   generateReelRandKey,
   isSafeHttpUrl,
+  registerFcmTokenSchema,
+  unregisterFcmTokenSchema,
   matchesSearchFields,
   normalizeSortOrder,
   parseUniversalSearchQuery,
@@ -510,4 +512,25 @@ test('Reels circular random ring covers 3,000+ videos with zero repeats and unif
       idx.fields[1].fieldPath === 'randKey',
   );
   assert.equal(hasRandKeyIndex, true);
+});
+
+test('FCM token schemas validate tokens, reject malformed inputs, and firestore.rules locks fcmTokens server-only', () => {
+  const validToken = 'fcmTokenExample_1234567890:APA91bHun4MxP5egoKMwt2KZFBaFUH-1RYqx';
+  const parsed = registerFcmTokenSchema.parse({
+    token: validToken,
+    platform: 'android',
+    sdkInt: 34,
+  });
+  assert.equal(parsed.token, validToken);
+  assert.equal(parsed.platform, 'android');
+  assert.equal(parsed.sdkInt, 34);
+
+  assert.throws(() => registerFcmTokenSchema.parse({ token: 'short' }));
+  assert.throws(() =>
+    registerFcmTokenSchema.parse({ token: 'bad token with spaces and $pecial!' }),
+  );
+  assert.deepEqual(unregisterFcmTokenSchema.parse({}), {});
+
+  const rulesText = fs.readFileSync('firestore.rules', 'utf8');
+  assert.match(rulesText, /match \/fcmTokens\/\{tokenId\}\s*\{\s*allow read, write: if false;\s*\}/);
 });

@@ -78,6 +78,8 @@ export const ROUTE_POLICIES: RoutePolicy[] = [
   { id: 'admin_app_config_put', method: 'PUT', pattern: '/admin/app-config', access: 'staff_2fa', permission: 'canManagePopups', description: 'Overwrite full public broadcast configuration' },
   { id: 'admin_app_config_patch', method: 'PATCH', pattern: '/admin/app-config', access: 'staff_2fa', permission: 'canManagePopups', description: 'Patch individual public broadcast section' },
   { id: 'admin_pin', method: 'POST', pattern: '/admin/pin', access: 'staff_2fa', permission: 'canManagePopups', description: 'Pin, unpin, or reorder featured posts/Reels' },
+  { id: 'notifications_register', method: 'POST', pattern: '/notifications/register', access: 'auth', description: 'Register or refresh authenticated device FCM push token' },
+  { id: 'notifications_unregister', method: 'DELETE', pattern: '/notifications/register', access: 'auth', description: 'Remove device FCM push token on logout' },
 ];
 
 export function matchRoutePolicy(method: string, segments: string[]): RoutePolicy | null {

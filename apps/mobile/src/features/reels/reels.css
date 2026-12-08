@@ -44,7 +44,7 @@
   align-items: center;
   justify-content: center;
   padding-top: calc(3px + var(--sat));
-  padding-bottom: calc(68px + var(--sab));
+  padding-bottom: calc(66px + var(--sab));
   padding-inline: 4px;
   background: transparent;
 }

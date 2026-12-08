@@ -5,8 +5,8 @@ import { DEFAULT_APP_PUBLIC_CONFIG, type AppPublicConfig } from '@muslimtube/sha
 import { isDevPreviewEnabled, validateEnv } from './env';
 import { trackCost } from './perfCostTracker';
 
-const APP_CONFIG_TTL_MS = 3_000;
-const APP_CONFIG_POLL_MS = 20_000;
+const APP_CONFIG_TTL_MS = 4_000;
+const APP_CONFIG_POLL_MS = 45_000;
 const APP_CONFIG_SESSION_KEY = 'mt_app_config_cache_v2';
 
 let cachedConfig: AppPublicConfig | null = null;
@@ -100,38 +100,60 @@ function ensureConfigPoller() {
   if (pollerStarted || isDevPreviewEnabled()) return;
   pollerStarted = true;
 
+  let timerId: number | null = null;
+
+  const stopTimer = () => {
+    if (timerId !== null) {
+      window.clearInterval(timerId);
+      timerId = null;
+    }
+  };
+
+  const startTimer = () => {
+    if (timerId !== null || document.visibilityState !== 'visible') return;
+    timerId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchAppPublicConfig(true).catch(() => {});
+      }
+    }, APP_CONFIG_POLL_MS);
+  };
+
   const onResumeOrFocus = () => {
+    startTimer();
     void fetchAppPublicConfig(true).catch(() => {});
   };
 
   window.addEventListener('focus', onResumeOrFocus);
   const onVis = () => {
-    if (document.visibilityState === 'visible') onResumeOrFocus();
+    if (document.visibilityState === 'visible') {
+      onResumeOrFocus();
+    } else {
+      stopTimer();
+    }
   };
   document.addEventListener('visibilitychange', onVis);
 
   let removeCapListener: (() => void) | undefined;
   if (Capacitor.isNativePlatform()) {
     void CapApp.addListener('appStateChange', ({ isActive }) => {
-      if (isActive) onResumeOrFocus();
+      if (isActive) {
+        onResumeOrFocus();
+      } else {
+        stopTimer();
+      }
     }).then((h) => {
       removeCapListener = () => void h.remove();
     });
   }
 
-  const timerId = window.setInterval(() => {
-    if (document.visibilityState === 'visible') {
-      void fetchAppPublicConfig(true).catch(() => {});
-    }
-  }, APP_CONFIG_POLL_MS);
-
+  startTimer();
   void fetchAppPublicConfig(true).catch(() => {});
 
   stopPoller = () => {
     window.removeEventListener('focus', onResumeOrFocus);
     document.removeEventListener('visibilitychange', onVis);
     removeCapListener?.();
-    window.clearInterval(timerId);
+    stopTimer();
     pollerStarted = false;
     stopPoller = null;
   };

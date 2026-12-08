@@ -7,6 +7,10 @@ import { MOCK_USER_PROFILE } from '@/lib/devPreview';
 import { isDevPreviewEnabled } from '@/lib/env';
 import { getFirebaseAuth } from '@/lib/firebase';
 import { clearCommentsCache } from '@/lib/commentsCache';
+import {
+  startNativePushNotifications,
+  unregisterPushNotificationsForUser,
+} from '@/lib/pushNotifications';
 import { invalidateStaffBadgesCache } from '@/lib/staffBadges';
 import { useDialog } from '@/overlays';
 import { AuthContext, type AuthContextValue, type AuthUserSummary } from './authContext';
@@ -240,6 +244,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
     const uid = getFirebaseAuth().currentUser?.uid;
+    await unregisterPushNotificationsForUser();
     invalidateStaffBadgesCache();
     clearCommentsCache();
     await signOutAll();
@@ -280,6 +285,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     invalidateStaffBadgesCache();
     writeCachedJson(`${QUOTA_CACHE_PREFIX}${current.uid}`, extractQuotaSnapshot(synced));
   }, [devPreview, toast]);
+
+  // Register FCM push token once authenticated & active on native Android
+  useEffect(() => {
+    if (devPreview || !user?.uid) return;
+    return startNativePushNotifications(user.uid);
+  }, [devPreview, user?.uid]);
 
   // Periodically check role upgrade on foreground resume when user has pending/regular status
   useEffect(() => {

@@ -56,7 +56,7 @@ export function Shell() {
   const swipeGestureRef = useRef<{ x: number; y: number; ts: number; blocked: boolean } | null>(null);
   const { alert, toast, dismissTopOverlay } = useDialog();
 
-  // Warm Reels feed & first 4-5 players in background shortly after Home opens so tapping/swiping Reels is instant
+  // Warm Reel #1 first in background after Home paints (skips on Save-Data)
   useEffect(() => {
     if (reelsEverOpened) return;
     const navConn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
@@ -64,7 +64,7 @@ export function Shell() {
 
     const timer = window.setTimeout(() => {
       setReelsEverOpened(true);
-    }, 320);
+    }, 450);
     return () => window.clearTimeout(timer);
   }, [reelsEverOpened]);
 
@@ -170,8 +170,15 @@ export function Shell() {
       }, 0);
     }
 
+    const onOpenNotificationPost = (ev: Event) => {
+      const postId = (ev as CustomEvent<{ postId?: string }>).detail?.postId;
+      if (postId) void openDeepLinkedPost(postId);
+    };
+    window.addEventListener('mt:open-post', onOpenNotificationPost);
+
     if (!Capacitor.isNativePlatform()) {
       return () => {
+        window.removeEventListener('mt:open-post', onOpenNotificationPost);
         if (deepLinkTimer !== undefined) window.clearTimeout(deepLinkTimer);
       };
     }
@@ -212,6 +219,7 @@ export function Shell() {
     });
 
     return () => {
+      window.removeEventListener('mt:open-post', onOpenNotificationPost);
       if (deepLinkTimer !== undefined) window.clearTimeout(deepLinkTimer);
       void urlListener.then((h) => h.remove());
       void backListener.then((h) => h.remove());

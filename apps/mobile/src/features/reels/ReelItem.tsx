@@ -18,6 +18,7 @@ interface ReelItemProps {
   muted: boolean;
   loopSingle: boolean;
   surfaceMode: SurfaceMode;
+  onReady?: (slotIndex: number) => void;
   onEnded: (slotIndex: number) => void;
   onPreloadComplete?: (youtubeId: string) => void;
   onReport: (reel: ReelRecord) => void;
@@ -35,6 +36,7 @@ export function ReelItem({
   muted,
   loopSingle,
   surfaceMode,
+  onReady,
   onEnded,
   onPreloadComplete,
   onReport,
@@ -85,11 +87,12 @@ export function ReelItem({
     (state: VideoPlaybackState) => {
       if (state === 'playing') {
         setPlayedReelId(reel.id);
+        onReady?.(slotIndex);
       } else if (state === 'ended' && isActive) {
         onEnded(slotIndex);
       }
     },
-    [isActive, onEnded, reel.id, slotIndex],
+    [isActive, onEnded, onReady, reel.id, slotIndex],
   );
 
   const handleError = useCallback(
@@ -159,6 +162,7 @@ export function ReelItem({
                 loopSingle={loopSingle}
                 mode={surfaceMode}
                 onState={handleState}
+                onReady={() => onReady?.(slotIndex)}
                 onPreloadComplete={onPreloadComplete}
                 onError={handleError}
               />

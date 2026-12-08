@@ -765,3 +765,28 @@ export const createTextPostSchema = z
   .refine((val) => extractPlainText(val.textBlocks).length <= MAX_TEXT_POST_LENGTH, {
     message: `Text posts must be ${MAX_TEXT_POST_LENGTH.toLocaleString()} characters or fewer.`,
   });
+
+export const registerFcmTokenSchema = z
+  .object({
+    token: z
+      .string()
+      .trim()
+      .min(20)
+      .max(512)
+      .regex(/^[A-Za-z0-9:_-]+$/, 'Invalid push registration token'),
+    platform: z.enum(['android', 'ios', 'web']).default('android'),
+    sdkInt: z.number().int().min(0).max(100).optional(),
+  })
+  .strict();
+
+export const unregisterFcmTokenSchema = z
+  .object({
+    token: z
+      .string()
+      .trim()
+      .min(20)
+      .max(512)
+      .regex(/^[A-Za-z0-9:_-]+$/)
+      .optional(),
+  })
+  .strict();

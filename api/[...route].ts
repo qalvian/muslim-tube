@@ -44,6 +44,7 @@ import {
   moderateReelSchema,
   normalizeSortOrder,
   pinContentSchema,
+  registerFcmTokenSchema,
   resolveAdminPermissions,
   resolveReportSchema,
   revokeAdminSchema,
@@ -56,6 +57,7 @@ import {
   toUserSearchFields,
   totpCodeSchema,
   totpVerifySchema,
+  unregisterFcmTokenSchema,
   updateAdminPermissionsSchema,
   updateReelSchema,
   userAdminRequestSchema,
@@ -79,6 +81,12 @@ import {
   type RawDocItem,
 } from './lib/adminSearch.js';
 import { writeAuditLog } from './lib/audit.js';
+import {
+  notifyUsersOfNewPost,
+  registerUserFcmToken,
+  unregisterUserFcmToken,
+  type NewPostNotificationPayload,
+} from './lib/notifications.js';
 import {
   assertNotSuspended,
   requireAuth,
@@ -179,6 +187,13 @@ function invalidatePublicReelsCache() {
   publicReelsBucketCache.clear();
   reelsBoundsCache = null;
   reelsBackfillExhaustedUntil = 0;
+}
+
+async function safeNotifyNewPost(payload: NewPostNotificationPayload): Promise<void> {
+  await Promise.race([
+    notifyUsersOfNewPost(payload),
+    new Promise((resolve) => setTimeout(resolve, 4_500)),
+  ]).catch(() => {});
 }
 
 async function stampMissingRandKeys(
@@ -1466,7 +1481,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
 
       invalidateSessionCache(auth.uid);
       invalidateOverviewCache();
-      if (isStaff) invalidatePublicFeedCache();
+      if (isStaff) {
+        invalidatePublicFeedCache();
+        await safeNotifyNewPost({
+          id: postRef.id,
+          authorId: auth.uid,
+          authorName: resolvePublicAuthorName(auth.role, userData.name),
+          postType: 'image',
+          caption: body.caption,
+          imageUrl,
+        });
+      }
       res.status(201).json({
         id: postRef.id,
         status: isStaff ? 'approved' : 'pending',
@@ -1561,7 +1586,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
 
       invalidateSessionCache(auth.uid);
       invalidateOverviewCache();
-      if (isStaff) invalidatePublicFeedCache();
+      if (isStaff) {
+        invalidatePublicFeedCache();
+        await safeNotifyNewPost({
+          id: postRef.id,
+          authorId: auth.uid,
+          authorName: postPayload.authorName,
+          postType: 'text',
+          caption: excerpt,
+        });
+      }
       res.status(201).json({
         id: postRef.id,
         status: postPayload.status,
@@ -1602,10 +1636,29 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         const now = Date.now();
         const batch = db.batch();
         const snaps = await Promise.all(uniqueIds.map((id) => db.collection('posts').doc(id).get()));
+        let notifyTarget: NewPostNotificationPayload | null = null;
         for (const snap of snaps) {
           if (!snap.exists) continue;
           processed += 1;
           if (body.action === 'approved') {
+            const pData = snap.data() as {
+              status?: string;
+              authorId?: string;
+              authorName?: string;
+              postType?: 'image' | 'text';
+              caption?: string;
+              imageUrl?: string;
+            };
+            if (pData.status !== 'approved' && !notifyTarget) {
+              notifyTarget = {
+                id: snap.id,
+                authorId: pData.authorId || '',
+                authorName: pData.authorName || 'MuslimTube',
+                postType: pData.postType === 'text' ? 'text' : 'image',
+                caption: pData.caption,
+                imageUrl: pData.imageUrl,
+              };
+            }
             batch.update(snap.ref, {
               status: 'approved',
               approvedAt: now,
@@ -1622,6 +1675,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
           }
         }
         if (processed > 0) await batch.commit();
+        if (notifyTarget) await safeNotifyNewPost(notifyTarget);
       }
 
       invalidateOverviewCache();
@@ -1685,6 +1739,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       }
 
       const now = Date.now();
+      const postData = snap.data() as {
+        status?: string;
+        authorId?: string;
+        authorName?: string;
+        postType?: 'image' | 'text';
+        caption?: string;
+        imageUrl?: string;
+      };
       if (body.decision === 'approved') {
         await postRef.update({
           status: 'approved',
@@ -1692,6 +1754,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
           approvedBy: auth.uid,
           rejectReason: null,
         });
+        if (postData.status !== 'approved') {
+          await safeNotifyNewPost({
+            id: postId,
+            authorId: postData.authorId || '',
+            authorName: postData.authorName || 'MuslimTube',
+            postType: postData.postType === 'text' ? 'text' : 'image',
+            caption: postData.caption,
+            imageUrl: postData.imageUrl,
+          });
+        }
       } else {
         await postRef.update({
           status: 'rejected',
@@ -2876,6 +2948,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         db.collection('roles').doc(auth.uid).delete().catch(() => {}),
         db.collection('staffSecrets').doc(auth.uid).delete().catch(() => {}),
         rtdb.ref(`suspended/${auth.uid}`).remove().catch(() => {}),
+        unregisterUserFcmToken(auth.uid).catch(() => {}),
       ]);
 
       invalidateSessionCache(auth.uid);
@@ -2885,6 +2958,32 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       invalidatePublicReelsCache();
       await getAdminAuth().deleteUser(auth.uid);
       res.status(200).json({ deleted: true });
+      return;
+    }
+
+    // POST /api/notifications/register (register or refresh FCM push token with per-user pruning)
+    if (method === 'POST' && route === '/notifications/register') {
+      const auth = await requireAuth(req);
+      enforceRateLimit(auth.uid, 'fcm_register', 20, 60_000);
+      await assertNotSuspended(auth.uid);
+      const body = parseBody(req, registerFcmTokenSchema);
+      await registerUserFcmToken({
+        uid: auth.uid,
+        token: body.token,
+        platform: body.platform ?? 'android',
+        sdkInt: body.sdkInt,
+      });
+      res.status(200).json({ registered: true });
+      return;
+    }
+
+    // DELETE /api/notifications/register (remove device FCM token on sign-out)
+    if (method === 'DELETE' && route === '/notifications/register') {
+      const auth = await requireAuth(req);
+      enforceRateLimit(auth.uid, 'fcm_unregister', 20, 60_000);
+      const body = parseBody(req, unregisterFcmTokenSchema);
+      await unregisterUserFcmToken(auth.uid, body.token);
+      res.status(200).json({ unregistered: true });
       return;
     }
 

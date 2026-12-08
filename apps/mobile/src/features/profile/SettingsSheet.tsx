@@ -15,6 +15,7 @@ import type { LegalDocType } from '@/features/legal/LegalDocumentSheet';
 import { apiRequest } from '@/lib/api';
 import { haptics } from '@/lib/haptics';
 import { updateAppSettings, useAppSettings } from '@/lib/settings';
+import { getAdaptiveAppearanceSummary, usePerfTier } from '@/lib/performance';
 import { useAndroidBackHandler, useDialog } from '@/overlays';
 
 interface SettingsSheetProps {
@@ -59,6 +60,8 @@ function SettingToggleRow({ title, description, checked, onChange }: ToggleRowPr
 
 export function SettingsSheet({ open, onClose, onOpenLegal }: SettingsSheetProps) {
   const settings = useAppSettings();
+  usePerfTier();
+  const adaptiveSummary = getAdaptiveAppearanceSummary();
   const { session, refreshSession } = useAuth();
   const { confirm, toast, alert } = useDialog();
 
@@ -332,46 +335,33 @@ export function SettingsSheet({ open, onClose, onOpenLegal }: SettingsSheetProps
                   checked={settings.hapticFeedback}
                   onChange={(val) => updateAppSettings({ hapticFeedback: val })}
                 />
-                <div style={{ paddingBlock: '8px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div>
-                    <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--ink)' }}>
-                      Appearance performance
-                    </div>
-                    <div style={{ fontSize: '13px', color: 'var(--text-dim)', marginTop: '2px' }}>
-                      Adjust animations, glass blur, and photo quality for your phone.
-                    </div>
+                <div
+                  style={{
+                    marginTop: '4px',
+                    padding: '10px 12px',
+                    borderRadius: '12px',
+                    background: 'var(--surface-tint)',
+                    border: '1px solid var(--stroke)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '3px',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                    }}
+                  >
+                    <span style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--ink)' }}>
+                      Adaptive battery &amp; visuals
+                    </span>
+                    <Chip tone="emerald">{adaptiveSummary.label}</Chip>
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '6px' }}>
-                    {(
-                      [
-                        { id: 'auto', label: 'Auto' },
-                        { id: 'smooth', label: 'Smooth' },
-                        { id: 'fancy', label: 'Fancy' },
-                      ] as const
-                    ).map((opt) => {
-                      const active = settings.performanceMode === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            haptics.light();
-                            updateAppSettings({ performanceMode: opt.id });
-                          }}
-                          style={{
-                            minHeight: '38px',
-                            borderRadius: '10px',
-                            border: active ? '1.5px solid var(--emerald)' : '1px solid var(--stroke)',
-                            background: active ? 'var(--mint)' : 'var(--surface-tint)',
-                            color: active ? 'var(--emerald-deep)' : 'var(--ink)',
-                            fontSize: '13px',
-                            fontWeight: active ? 800 : 600,
-                          }}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
+                  <div style={{ fontSize: '12px', color: 'var(--text-dim)', lineHeight: 1.4 }}>
+                    {adaptiveSummary.detail}
                   </div>
                 </div>
               </section>

@@ -114,6 +114,19 @@ button:disabled {
   animation: mt-shimmer 1.35s infinite linear;
 }
 
+.low-end .skeleton-box::after,
+html[data-perf='low'] .skeleton-box::after,
+html[data-motion='reduced'] .skeleton-box::after,
+html.app-bg .skeleton-box::after {
+  animation: none;
+  display: none;
+}
+
+html.app-bg *,
+html.app-bg *::before,
+html.app-bg *::after {
+  animation-play-state: paused !important;
+}
 @keyframes mt-spin {
   to {
     transform: rotate(360deg);

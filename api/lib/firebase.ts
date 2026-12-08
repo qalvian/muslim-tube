@@ -2,6 +2,7 @@ import { cert, getApp, getApps, initializeApp, type App } from 'firebase-admin/a
 import { getAuth, type Auth } from 'firebase-admin/auth';
 import { getDatabase, type Database } from 'firebase-admin/database';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { getMessaging, type Messaging } from 'firebase-admin/messaging';
 import { getServerEnv } from './env.js';
 
 let cachedApp: App | null = null;
@@ -68,4 +69,8 @@ export function getAdminDb(): Firestore {
 
 export function getAdminRtdb(): Database {
   return getDatabase(getAdminApp());
+}
+
+export function getAdminMessaging(): Messaging {
+  return getMessaging(getAdminApp());
 }

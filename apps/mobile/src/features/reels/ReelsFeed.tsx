@@ -88,6 +88,7 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
   const [appForeground, setAppForeground] = useState(true);
   const [surfaceMode, setSurfaceMode] = useState<SurfaceMode>('direct');
   const [settledPreloadIds, setSettledPreloadIds] = useState<Set<string>>(() => new Set());
+  const [firstReelReady, setFirstReelReady] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const sessionBucketRef = useRef<number>(-1);
@@ -598,6 +599,7 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
     haptics.light();
     sessionBucketRef.current = pickRandomBucket(REELS_RING_BUCKETS);
     setActiveSlot(0);
+    setFirstReelReady(false);
     setSettledPreloadIds(new Set());
     if (containerRef.current) {
       containerRef.current.scrollTop = 0;
@@ -607,24 +609,64 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
     void loadPage(true);
   }, [loadPage]);
 
-  const handlePreloadComplete = useCallback((youtubeId: string) => {
-    setSettledPreloadIds((prev) => {
-      if (prev.has(youtubeId)) return prev;
-      const next = new Set(prev);
-      if (next.size > 40) {
-        const first = next.values().next().value;
-        if (first) next.delete(first);
-      }
-      next.add(youtubeId);
-      return next;
-    });
+  const handleSlotReady = useCallback((slotIndex: number) => {
+    if (slotIndex === 0) {
+      setFirstReelReady(true);
+    }
   }, []);
 
-  // Priority-ordered preload selection: only the highest-priority non-settled slot buffers at a time,
-  // guaranteeing Next Reel (+1) gets 50% first, then +2 (32%), then +3/+4/+5 (25%).
-  const prewarmDepth = perfTier === 'low' ? 3 : 5;
+  const handlePreloadComplete = useCallback(
+    (youtubeId: string) => {
+      const firstSlot = slots[0];
+      if (firstSlot && firstSlot.kind === 'reel' && firstSlot.reel.youtubeId === youtubeId) {
+        setFirstReelReady(true);
+      }
+      setSettledPreloadIds((prev) => {
+        if (prev.has(youtubeId)) return prev;
+        const next = new Set(prev);
+        if (next.size > 40) {
+          const first = next.values().next().value;
+          if (first) next.delete(first);
+        }
+        next.add(youtubeId);
+        return next;
+      });
+    },
+    [slots],
+  );
+
+  // Unlock lower-priority reels if user manually swipes past slot 0 or after safe timeout
+  useEffect(() => {
+    if (firstReelReady || slots.length === 0) return;
+    if (activeSlot > 0) {
+      const id = window.setTimeout(() => setFirstReelReady(true), 0);
+      return () => window.clearTimeout(id);
+    }
+    const timer = window.setTimeout(() => setFirstReelReady(true), 4200);
+    return () => window.clearTimeout(timer);
+  }, [activeSlot, firstReelReady, slots.length]);
+
+  // Strict priority sequential preload:
+  // 1) Before Reel #1 is loaded & ready, give 100% network/CPU solely to slot 0 (full buffer).
+  // 2) Once Reel #1 starts/loads cleanly, preload slot +1 (50%), then +2 (32%), then +3 (25% on mid/high only).
+  const prewarmDepth = perfTier === 'low' ? 2 : 3;
   const activePreloadSlotIdx = useMemo(() => {
     if (!appForeground || slots.length === 0) return -1;
+
+    if (!firstReelReady) {
+      const first = slots[0];
+      if (
+        !isTabActive &&
+        first &&
+        first.kind === 'reel' &&
+        !settledPreloadIds.has(first.reel.id) &&
+        !settledPreloadIds.has(first.reel.youtubeId)
+      ) {
+        return 0;
+      }
+      return -1;
+    }
+
     const candidates: number[] = [];
     if (isTabActive) {
       for (let offset = 1; offset <= prewarmDepth; offset++) {
@@ -632,7 +674,7 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
         if (idx < slots.length) candidates.push(idx);
       }
     } else {
-      for (let idx = 0; idx < Math.min(prewarmDepth, slots.length); idx++) {
+      for (let idx = 0; idx < Math.min(prewarmDepth + 1, slots.length); idx++) {
         candidates.push(idx);
       }
     }
@@ -648,18 +690,19 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
       }
     }
     return -1;
-  }, [activeSlot, appForeground, isTabActive, prewarmDepth, settledPreloadIds, slots]);
+  }, [activeSlot, appForeground, firstReelReady, isTabActive, prewarmDepth, settledPreloadIds, slots]);
 
   // Safety watchdog so a stalled preload slot never blocks lower-priority preloads
   useEffect(() => {
     if (activePreloadSlotIdx < 0) return;
     const slot = slots[activePreloadSlotIdx];
     if (!slot || slot.kind !== 'reel') return;
+    const timeoutMs = activePreloadSlotIdx === 0 && !firstReelReady ? 4500 : 2600;
     const timer = window.setTimeout(() => {
       handlePreloadComplete(slot.reel.youtubeId);
-    }, 2800);
+    }, timeoutMs);
     return () => window.clearTimeout(timer);
-  }, [activePreloadSlotIdx, handlePreloadComplete, slots]);
+  }, [activePreloadSlotIdx, firstReelReady, handlePreloadComplete, slots]);
 
   // Fast snap tracker combining IntersectionObserver + scroll settle fallback
   useEffect(() => {
@@ -724,8 +767,8 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
   }, [isTabActive]);
 
   useEffect(() => {
-    if (visibleReels.length === 0) return;
-    const aheadCount = perfTier === 'low' ? 3 : 5;
+    if (!appForeground || visibleReels.length === 0) return;
+    const aheadCount = perfTier === 'low' ? 2 : 3;
     for (let offset = 1; offset <= aheadCount; offset++) {
       const nextIdx = activeSlot + offset;
       if (nextIdx >= visibleReels.length) break;
@@ -735,7 +778,7 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
       const img = new Image();
       img.src = src;
     }
-  }, [activeSlot, perfTier, visibleReels]);
+  }, [activeSlot, appForeground, perfTier, visibleReels]);
 
   const handleReelEnded = useCallback(() => {
     // Keep the focused video looping smoothly when user stays on it; never repeat older watched videos.
@@ -969,15 +1012,23 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
           );
         }
 
-        const forwardWindow = perfTier === 'low' ? Math.max(3, mountWindow) : 5;
+        const forwardWindow = perfTier === 'low' ? 1 : Math.max(2, mountWindow + 1);
         const backWindow = perfTier === 'low' ? 1 : 2;
-        const inWindow =
-          (!isTabActive && slotIdx < prewarmDepth) ||
-          (slotIdx >= activeSlot - backWindow && slotIdx <= activeSlot + forwardWindow);
+        const inWindow = !firstReelReady
+          ? slotIdx === 0
+          : (!isTabActive && slotIdx <= prewarmDepth) ||
+            (slotIdx >= activeSlot - backWindow && slotIdx <= activeSlot + forwardWindow);
         const isActive = isTabActive && appForeground && slotIdx === activeSlot;
         const preloadNext = !isActive && slotIdx === activePreloadSlotIdx;
-        const preloadRank = isTabActive ? slotIdx - activeSlot : slotIdx + 1;
-        const targetBufferFraction = preloadRank <= 1 ? 0.5 : preloadRank === 2 ? 0.32 : 0.25;
+        const preloadRank = isTabActive ? slotIdx - activeSlot : slotIdx;
+        const targetBufferFraction =
+          slotIdx === 0 && !isTabActive
+            ? 1.0
+            : preloadRank <= 1
+              ? 0.5
+              : preloadRank === 2
+                ? 0.32
+                : 0.25;
 
         return (
           <ReelItem
@@ -992,6 +1043,7 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
             muted={false}
             loopSingle
             surfaceMode={surfaceMode}
+            onReady={handleSlotReady}
             onEnded={handleReelEnded}
             onPreloadComplete={handlePreloadComplete}
             onReport={(item) => void handleReportReel(item)}

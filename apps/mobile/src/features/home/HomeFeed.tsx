@@ -106,12 +106,17 @@ export default function HomeFeed({
   const [commentsPost, setCommentsPost] = useState<PostRecord | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [appActive, setAppActive] = useState(true);
-  const [pullPx, setPullPx] = useState(0);
 
   const lastDocRef = useRef<QueryDocumentSnapshot | null>(null);
   const lastCreatedAtRef = useRef<number | null>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
-  const pullStartY = useRef<number | null>(null);
+  const pullStartRef = useRef<{ x: number; y: number; active: boolean } | null>(null);
+  const pullDistanceRef = useRef(0);
+  const pullHapticFiredRef = useRef(false);
+  const pullRafRef = useRef<number | null>(null);
+  const pullIndicatorRef = useRef<HTMLDivElement>(null);
+  const pullLabelRef = useRef<HTMLSpanElement>(null);
+  const pullFeedBodyRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const loadingMoreRef = useRef(false);
   const hasMoreRef = useRef(!devPreview);
@@ -220,11 +225,12 @@ export default function HomeFeed({
     return () => scrollParent.removeEventListener('scroll', onScroll);
   }, [onScrollSleekChange]);
 
-  // Shared 60-second ticker for relative timestamps on visible cards
+  // Battery-conscious relative timestamp ticker: runs ONLY while Home tab is visible and app is foregrounded
   useEffect(() => {
+    if (!isTabActive || !appActive) return;
     const id = window.setInterval(() => setNowTick(Date.now()), 60_000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [appActive, isTabActive]);
 
   // Network & App state tracking
   useEffect(() => {
@@ -470,7 +476,7 @@ export default function HomeFeed({
     };
   }, [hasMore, loadMore, posts.length]);
 
-  const handleMoreOptions = async (post: PostRecord) => {
+  const handleMoreOptions = useCallback(async (post: PostRecord) => {
     const isMine = post.authorId === user?.uid;
     const saved = isPostSaved(post.id);
     const copyableText = (post.textContent || post.caption || '').trim();
@@ -615,32 +621,106 @@ export default function HomeFeed({
         });
       }
     }
-  };
+  }, [alert, confirm, devPreview, isStaff, session?.suspended, sheet, toast, user]);
 
-  // Pull-to-refresh touch handlers
+  const applyPullTransforms = useCallback((pull: number, animateReturn = false) => {
+    if (pullIndicatorRef.current) {
+      if (animateReturn) {
+        pullIndicatorRef.current.style.transition = 'transform 180ms var(--ease-out), opacity 180ms var(--ease-out)';
+      } else {
+        pullIndicatorRef.current.style.transition = 'none';
+      }
+      pullIndicatorRef.current.style.transform = `translate3d(0, ${Math.round(pull - 34)}px, 0)`;
+      pullIndicatorRef.current.style.opacity = pull > 2 ? String(Math.min(1, pull / 28)) : '0';
+      pullIndicatorRef.current.dataset.ready = pull >= 44 ? 'true' : 'false';
+    }
+    if (pullLabelRef.current) {
+      pullLabelRef.current.textContent = pull >= 44 ? 'Release to refresh' : 'Pull to refresh';
+    }
+    if (pullFeedBodyRef.current) {
+      if (animateReturn) {
+        pullFeedBodyRef.current.style.transition = 'transform 200ms var(--ease-out)';
+      } else {
+        pullFeedBodyRef.current.style.transition = 'none';
+      }
+      pullFeedBodyRef.current.style.transform =
+        pull > 0 ? `translate3d(0, ${Math.round(pull * 0.56)}px, 0)` : '';
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pullRafRef.current !== null) {
+        window.cancelAnimationFrame(pullRafRef.current);
+      }
+    };
+  }, []);
+
+  // Zero-re-render GPU transform pull-to-refresh (60fps even on older Android WebViews)
   const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
+    if (refreshing || e.touches.length !== 1) return;
     const scrollParent = scrollContainerRef.current?.closest('.mt-tab-layer');
-    if (scrollParent && scrollParent.scrollTop > 2) return;
-    pullStartY.current = e.touches[0].clientY;
+    if (scrollParent && scrollParent.scrollTop > 2) {
+      pullStartRef.current = null;
+      return;
+    }
+    const t = e.touches[0];
+    pullStartRef.current = { x: t.clientX, y: t.clientY, active: false };
+    pullDistanceRef.current = 0;
+    pullHapticFiredRef.current = false;
   };
 
   const handleTouchMove = (e: TouchEvent<HTMLDivElement>) => {
-    if (pullStartY.current === null || refreshing) return;
-    const dy = e.touches[0].clientY - pullStartY.current;
-    if (dy > 0) {
-      setPullPx(Math.min(68, dy * 0.42));
+    const start = pullStartRef.current;
+    if (!start || refreshing || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dy = t.clientY - start.y;
+    const dx = t.clientX - start.x;
+
+    if (!start.active) {
+      if (dy < 6 || dy <= Math.abs(dx) * 1.15) {
+        if (Math.abs(dx) > 10) pullStartRef.current = null;
+        return;
+      }
+      start.active = true;
+    }
+
+    if (dy <= 0) {
+      pullDistanceRef.current = 0;
+    } else {
+      pullDistanceRef.current = Math.min(72, (dy * 0.45) / (1 + dy / 280));
+      if (pullDistanceRef.current >= 44 && !pullHapticFiredRef.current) {
+        pullHapticFiredRef.current = true;
+        haptics.light();
+      } else if (pullDistanceRef.current < 40) {
+        pullHapticFiredRef.current = false;
+      }
+    }
+
+    if (pullRafRef.current === null) {
+      pullRafRef.current = window.requestAnimationFrame(() => {
+        pullRafRef.current = null;
+        applyPullTransforms(pullDistanceRef.current, false);
+      });
     }
   };
 
   const handleTouchEnd = () => {
-    if (pullStartY.current === null) return;
-    pullStartY.current = null;
-    if (pullPx >= 48 && !refreshing) {
+    const start = pullStartRef.current;
+    pullStartRef.current = null;
+    const pulled = pullDistanceRef.current;
+    pullDistanceRef.current = 0;
+    pullHapticFiredRef.current = false;
+    if (pullRafRef.current !== null) {
+      window.cancelAnimationFrame(pullRafRef.current);
+      pullRafRef.current = null;
+    }
+
+    if (!start?.active) return;
+    applyPullTransforms(0, true);
+    if (pulled >= 44 && !refreshing) {
       haptics.light();
-      setPullPx(0);
       void fetchFirstPage(true);
-    } else {
-      setPullPx(0);
     }
   };
 
@@ -661,9 +741,11 @@ export default function HomeFeed({
   return (
     <div
       ref={scrollContainerRef}
+      className="mt-pull-stage"
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
     >
       <header className="mt-topbar-wrap">
         <div className="mt-topbar glass">
@@ -682,20 +764,18 @@ export default function HomeFeed({
         </div>
       </header>
 
-      <div className="mt-page-content">
-        <div
-          className="mt-pull-indicator"
-          style={{ height: refreshing ? 42 : pullPx }}
-          aria-hidden={!refreshing && pullPx === 0}
-        >
-          {refreshing ? (
+      <div ref={pullIndicatorRef} className="mt-pull-floating" aria-hidden="true">
+        <span className="mt-pull-pill">
+          <span ref={pullLabelRef}>Pull to refresh</span>
+        </span>
+      </div>
+
+      <div ref={pullFeedBodyRef} className="mt-page-content mt-pull-feed-body">
+        {refreshing ? (
+          <div style={{ display: 'flex', justifyContent: 'center', paddingBlock: '6px' }} aria-live="polite">
             <span className="mt-spinner" style={{ color: 'var(--emerald)' }} />
-          ) : pullPx > 12 ? (
-            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-dim)' }}>
-              {pullPx >= 48 ? 'Release to refresh' : 'Pull to refresh'}
-            </span>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
 
         {offline ? (
           <div
@@ -781,7 +861,7 @@ export default function HomeFeed({
                   isAppActive={isTabActive && appActive}
                   onOpenViewer={setViewerPost}
                   onOpenComments={setCommentsPost}
-                  onMoreOptions={(p) => void handleMoreOptions(p)}
+                  onMoreOptions={handleMoreOptions}
                 />
               ));
             })()}

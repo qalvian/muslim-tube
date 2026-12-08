@@ -1,18 +1,15 @@
 import { useSyncExternalStore } from 'react';
-import { applyPerformancePreference, type PerformancePreference } from './performance';
 
 export interface AppSettings {
   doubleTapToLike: boolean;
   showCaptions: boolean;
   hapticFeedback: boolean;
-  performanceMode: PerformancePreference;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   doubleTapToLike: true,
   showCaptions: true,
   hapticFeedback: true,
-  performanceMode: 'auto',
 };
 
 const STORAGE_KEY = 'mt_app_settings_v2';
@@ -36,10 +33,6 @@ function loadInitialSettings(): AppSettings {
         typeof parsed.hapticFeedback === 'boolean'
           ? parsed.hapticFeedback
           : DEFAULT_APP_SETTINGS.hapticFeedback,
-      performanceMode:
-        parsed.performanceMode === 'smooth' || parsed.performanceMode === 'fancy' || parsed.performanceMode === 'auto'
-          ? parsed.performanceMode
-          : DEFAULT_APP_SETTINGS.performanceMode,
     };
   } catch {
     return DEFAULT_APP_SETTINGS;
@@ -63,15 +56,11 @@ export function getAppSettings(): AppSettings {
 export function updateAppSettings(patch: Partial<AppSettings>): AppSettings {
   const next: AppSettings = { ...cachedSettings, ...patch };
   persistSettings(next);
-  if (patch.performanceMode) {
-    applyPerformancePreference(next.performanceMode);
-  }
   return next;
 }
 
 export function resetAppSettings(): AppSettings {
   persistSettings(DEFAULT_APP_SETTINGS);
-  applyPerformancePreference(DEFAULT_APP_SETTINGS.performanceMode);
   return DEFAULT_APP_SETTINGS;
 }
 

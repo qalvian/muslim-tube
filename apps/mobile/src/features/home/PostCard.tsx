@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import {
   buildCloudinaryDeliveryUrl,
@@ -27,7 +27,7 @@ interface PostCardProps {
   onMoreOptions: (post: PostRecord) => void;
 }
 
-export function PostCard({
+export const PostCard = memo(function PostCard({
   post,
   isPinned = false,
   nowTick,
@@ -209,7 +209,7 @@ export function PostCard({
                 }
               }}
             >
-              {blurUrl && !loaded && !imgError ? (
+              {blurUrl && perfTier !== 'low' && !loaded && !imgError ? (
                 <img
                   src={blurUrl}
                   alt=""
@@ -289,4 +289,4 @@ export function PostCard({
       </div>
     </article>
   );
-}
+});
