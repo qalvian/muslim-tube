@@ -34,7 +34,7 @@ import { getAppIconPreview } from '@/lib/appIcons';
 import { getHiddenPostIds, hidePostLocal, isPostSaved, toggleSavedPost } from '@/lib/contentPrefs';
 import { getMockFeedPosts, removeMockPost } from '@/lib/devPreview';
 import { trackCost } from '@/lib/perfCostTracker';
-import { isDevPreviewEnabled, validateEnv } from '@/lib/env';
+import { buildApiFetchUrl, isDevPreviewEnabled, validateEnv } from '@/lib/env';
 import { getFirebaseDb } from '@/lib/firebase';
 import { haptics } from '@/lib/haptics';
 import { useAppSettings } from '@/lib/settings';
@@ -316,7 +316,7 @@ export default function HomeFeed({
             if (cachedPublicFeed?.etag) {
               headers['If-None-Match'] = cachedPublicFeed.etag;
             }
-            const res = await fetch(`${env.apiBaseUrl}/api/feed/public`, { headers });
+            const res = await fetch(buildApiFetchUrl('/api/feed/public', env.apiBaseUrl), { headers });
             trackCost('api_request', 'feed-public');
             if (res.status === 304 && cachedPublicFeed) {
               trackCost('api_cache_hit', 'feed-public');

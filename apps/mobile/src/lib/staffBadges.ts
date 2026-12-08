@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Role } from '@muslimtube/shared';
 import { useAuth } from '@/features/auth/authContext';
-import { isDevPreviewEnabled, validateEnv } from './env';
+import { buildApiFetchUrl, isDevPreviewEnabled, validateEnv } from './env';
 
 export type StaffBadgeMap = Record<string, 'admin' | 'superadmin'>;
 
@@ -42,7 +42,7 @@ async function fetchBadgesOnce(): Promise<StaffBadgeMap> {
     headers['If-None-Match'] = cachedEtag;
   }
 
-  inFlightFetch = fetch(`${env.apiBaseUrl}/api/staff-badges`, { headers })
+  inFlightFetch = fetch(buildApiFetchUrl('/api/staff-badges', env.apiBaseUrl), { headers })
     .then(async (res) => {
       if (res.status === 304 && cachedBadges) {
         cachedAt = Date.now();

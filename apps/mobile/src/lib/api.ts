@@ -1,6 +1,6 @@
 import type { ApiErrorBody } from '@muslimtube/shared';
 import { getFirebaseAuth } from './firebase';
-import { isDevPreviewEnabled, validateEnv } from './env';
+import { buildApiFetchUrl, isDevPreviewEnabled, validateEnv } from './env';
 import { mockApiRequest } from './devPreview';
 import { trackCost } from './perfCostTracker';
 
@@ -46,7 +46,7 @@ export async function apiRequest<T>(
 
     try {
       trackCost('api_request', `${options.method ?? 'GET'} ${path}`);
-      return await fetch(`${env.apiBaseUrl}${path}`, {
+      return await fetch(buildApiFetchUrl(path, env.apiBaseUrl), {
         method: options.method ?? 'GET',
         headers,
         body: options.body !== undefined ? JSON.stringify(options.body) : undefined,

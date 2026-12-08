@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { DEFAULT_APP_PUBLIC_CONFIG, type AppPublicConfig } from '@muslimtube/shared';
-import { isDevPreviewEnabled, validateEnv } from './env';
+import { buildApiFetchUrl, isDevPreviewEnabled, validateEnv } from './env';
 import { trackCost } from './perfCostTracker';
 
 const APP_CONFIG_TTL_MS = 4_000;
@@ -66,7 +66,7 @@ export async function fetchAppPublicConfig(force = false): Promise<AppPublicConf
     headers['If-None-Match'] = cachedEtag;
   }
 
-  inFlightConfig = fetch(`${env.apiBaseUrl}/api/app-config`, {
+  inFlightConfig = fetch(buildApiFetchUrl('/api/app-config', env.apiBaseUrl), {
     headers,
     cache: force ? 'no-store' : 'default',
   })

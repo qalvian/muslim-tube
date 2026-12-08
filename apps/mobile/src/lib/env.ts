@@ -40,6 +40,24 @@ export function isDevPreviewEnabled(): boolean {
   return import.meta.env.DEV && import.meta.env.VITE_DEV_PREVIEW === 'true';
 }
 
+/**
+ * Uses relative `/api/...` URLs only when running Vite's local HTTP dev server
+ * (http://localhost:PORT) so local browser testing hits Vite's `/api` dev proxy
+ * cleanly without weakening production CORS. Production and Capacitor builds always
+ * call `apiBaseUrl` directly.
+ */
+export function buildApiFetchUrl(path: string, apiBaseUrl: string): string {
+  if (
+    import.meta.env.DEV &&
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'http:' &&
+    /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname)
+  ) {
+    return path;
+  }
+  return `${apiBaseUrl}${path}`;
+}
+
 export function validateEnv(): EnvValidationResult {
   const missing: RequiredEnvKey[] = [];
 

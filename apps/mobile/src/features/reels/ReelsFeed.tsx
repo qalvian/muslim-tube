@@ -30,7 +30,7 @@ import { apiRequest } from '@/lib/api';
 import { fetchAppPublicConfig, useAppPublicConfig } from '@/lib/appConfig';
 import { clearHiddenReels, isReelSaved, toggleSavedReel } from '@/lib/contentPrefs';
 import { MOCK_REELS } from '@/lib/devPreview';
-import { isDevPreviewEnabled, validateEnv } from '@/lib/env';
+import { buildApiFetchUrl, isDevPreviewEnabled, validateEnv } from '@/lib/env';
 import { getFirebaseDb } from '@/lib/firebase';
 import { haptics } from '@/lib/haptics';
 import { getReelMountWindow, usePerfTier } from '@/lib/performance';
@@ -399,9 +399,12 @@ export default function ReelsFeed({ isTabActive }: ReelsFeedProps) {
                 headers['If-None-Match'] = cachedBucket.etag;
               }
 
-              const res = await fetch(`${env.apiBaseUrl}/api/reels/public?bucket=${bucket}`, {
-                headers,
-              });
+              const res = await fetch(
+                buildApiFetchUrl(`/api/reels/public?bucket=${bucket}`, env.apiBaseUrl),
+                {
+                  headers,
+                },
+              );
               trackCost('api_request', 'reels-public');
               if (res.status === 304 && cachedBucket) {
                 trackCost('api_cache_hit', 'reels-public');
